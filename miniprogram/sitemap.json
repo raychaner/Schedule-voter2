@@ -1,0 +1,4 @@
+{
+  "desc": "本地演示阶段暂不开放索引",
+  "rules": [{ "action": "disallow", "page": "*" }]
+}

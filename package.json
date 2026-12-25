@@ -1,0 +1,13 @@
+{
+  "name": "schedule-voter2",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test tests/home.test.cjs tests/create.test.cjs tests/results.test.cjs tests/local.test.cjs"
+  },
+  "devDependencies": {
+    "miniprogram-api-typings": "^4.1.0",
+    "typescript": "~5.9.3"
+  }
+}

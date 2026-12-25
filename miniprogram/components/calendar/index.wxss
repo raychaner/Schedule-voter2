@@ -1,0 +1,12 @@
+:host { display: block; width: 100%; min-width: 0; }
+.weekday-grid, .date-grid { display: grid; width: 100%; min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8rpx; }
+.weekday-grid { margin-bottom: 28rpx; }
+.weekday { text-align: center; padding: 8rpx 0; font-size: 23rpx; color: #3d4947; font-weight: 500; }
+.date-grid .day, .day-empty { min-width: 0; max-width: 100%; min-height: 84rpx; box-sizing: border-box; }
+/* A view rather than a native button avoids the platform's injected min-width. */
+.day { width: 100%; margin: 0; padding: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2rpx; color: #171d1c; background: #fff; border: 1px solid #bcc9c6; border-radius: 23rpx; line-height: 1; transition: background-color .12s, color .12s; }
+.day.chosen { background: #00685f; border-color: #00685f; color: #fff; }
+.day.locked { background: #eaefed; border-color: #bcc9c6; color: #3d4947; }
+.day-number { font-family: "JetBrains Mono", Consolas, monospace; font-size: 27rpx; font-weight: 600; }
+.day-check { font-size: 22rpx; line-height: 1; }
+.day-pressed { opacity: .75; }

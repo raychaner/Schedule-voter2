@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>哪天有空统计表 · Stitch 预览</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; background: #e9edf2; color: #172232; font-family: system-ui, sans-serif; }
+    main { width: min(100%, 440px); margin: auto; height: 100dvh; display: flex; flex-direction: column; background: white; }
+    nav { display: flex; justify-content: center; gap: 4px; padding: 7px; border-bottom: 1px solid #d4dce8; background: #f5f7fb; }
+    nav a { padding: 7px 12px; border-radius: 8px; text-decoration: none; color: #394e68; font-size: 13px; font-weight: 600; }
+    nav a[aria-current] { color: #122d51; background: #e0ebff; }
+    iframe { border: 0; display: block; width: 100%; flex: 1; min-height: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <nav aria-label="预览页面">
+      <a href="#home" data-file="home.html">首页</a>
+      <a href="#create" data-file="create.html">新建统计表</a>
+      <a href="#results" data-file="results.html">汇总统计</a>
+    </nav>
+    <iframe title="Stitch 页面预览" sandbox="allow-scripts"></iframe>
+  </main>
+  <script>
+    const links = [...document.querySelectorAll('nav a')];
+    const frame = document.querySelector('iframe');
+    const revisions = new Map();
+    let currentPage;
+
+    function showPage() {
+      currentPage = links.find(link => link.hash === location.hash) || links[0];
+      for (const link of links) {
+        if (link === currentPage) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      }
+      revisions.delete(currentPage.dataset.file);
+      frame.src = currentPage.dataset.file;
+    }
+
+    addEventListener('message', event => {
+      if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data?.type !== 'stitch-preview:navigate') return;
+      const destination = links.find(link => link.dataset.file === event.data.file);
+      if (destination) location.hash = destination.hash;
+    });
+
+    async function checkForEdits() {
+      const page = currentPage.dataset.file;
+      const files = ['index.html', 'preview-navigation.js', page];
+      const changed = await Promise.all(files.map(async file => {
+        try {
+          const response = await fetch(file, { cache: 'no-store' });
+          if (!response.ok) return false;
+          const contents = await response.text();
+          const previous = revisions.get(file);
+          revisions.set(file, contents);
+          return previous !== undefined && previous !== contents;
+        } catch {
+          return false;
+        }
+      }));
+      if (changed[0] || changed[1]) {
+        location.reload();
+        return;
+      }
+      if (changed[2] && page === currentPage.dataset.file) {
+        frame.src = `${page}?preview=${Date.now()}`;
+      }
+      setTimeout(checkForEdits, 1000);
+    }
+
+    addEventListener('hashchange', showPage);
+    showPage();
+    checkForEdits();
+  </script>
+</body>
+</html>

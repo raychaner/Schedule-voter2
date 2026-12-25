@@ -1,0 +1,6 @@
+{
+  "navigationStyle": "custom",
+  "usingComponents": {
+    "poll-card": "/components/poll-card/index"
+  }
+}

@@ -1,0 +1,16 @@
+<view wx:if="{{poll}}" class="card {{poll.myAnswerSubmitted && poll.allFreeDays > 0 ? 'highlight' : ''}}" hover-class="pressed" bindtap="open" aria-role="button" aria-label="查看{{poll.title}}">
+  <view class="card-header">
+    <view class="card-info">
+      <text class="card-title">{{poll.title}}</text>
+      <view class="card-meta"><text>{{poll.creator}}发起 · </text><text class="mono">{{poll.submittedCount !== poll.memberCount ? poll.submittedCount + '/' + poll.memberCount : poll.submittedCount}}</text><text> 人已填 · </text><text class="mono code">#{{poll.code}}</text><text wx:if="{{poll.isDemo}}"> · 演示</text></view>
+    </view>
+    <view wx:if="{{!poll.myAnswerSubmitted}}" class="badge badge-pending"><image class="badge-icon" src="/assets/icons/edit-amber.svg" mode="aspectFit"/>待我标注</view>
+    <view wx:elif="{{poll.allFreeDays > 0}}" class="badge badge-free"><view class="badge-dot"/>{{poll.allFreeDays}}天全员有空</view>
+    <view wx:else class="badge badge-neutral">已标注</view>
+  </view>
+  <view class="preview-row">
+    <view wx:if="{{poll.previews.length && poll.myAnswerSubmitted}}" class="previews"><view wx:for="{{poll.previews}}" wx:key="dateLabel" class="preview-pill mono {{item.status}}">{{item.dateLabel}} {{item.freeCount}}/{{item.totalCount}}</view></view>
+    <text wx:else class="candidate">候选 {{poll.candidateLabel}}</text>
+    <view class="detail"><text>{{poll.myAnswerSubmitted ? '看详情' : '去标注'}}</text><image class="small-icon" src="/assets/icons/chevron-teal.svg" mode="aspectFit"/></view>
+  </view>
+</view>

@@ -1,0 +1,74 @@
+<view class="home">
+  <view class="header" style="padding-top: {{statusBarHeight}}px;">
+    <view class="header-inner" style="height: {{navHeight}}px; padding-right: {{navRight}}px;">
+      <image class="icon" src="/assets/icons/calendar-check-teal.svg" mode="aspectFit" />
+      <text class="header-title">哪天有空统计表</text>
+    </view>
+  </view>
+
+  <view class="main" wx:if="{{tab === 'polls'}}">
+    <view class="hero sheet">
+      <view class="hero-heading">
+        <text class="hero-title serif">一秒约齐大家的时间</text>
+        <view class="traffic"><view class="dot free"/><view class="dot tentative"/><view class="dot busy"/></view>
+      </view>
+      <text class="hero-copy">在日历上用绿、黄、红标出有空、待定与不行，系统自动汇总全员最佳日期。</text>
+      <view class="hero-actions">
+        <button size="mini" class="primary-button create-button" hover-class="pressed" bindtap="openCreate"><image class="icon" src="/assets/icons/add-white.svg" mode="aspectFit"/>发起新统计</button>
+        <button size="mini" class="secondary-button join-button" hover-class="pressed" bindtap="openJoin"><image class="icon icon-small" src="/assets/icons/qr-teal.svg" mode="aspectFit"/>口令加入</button>
+      </view>
+    </view>
+    <view class="section">
+      <view class="section-heading"><text class="section-title">我的统计表</text><text class="section-count mono">共 {{visiblePolls.length}} 个 · 本地</text></view>
+      <view class="poll-list">
+        <view wx:if="{{loading}}" class="empty-state">正在加载…</view>
+        <view wx:elif="{{loadError}}" class="empty-state" bindtap="reloadPolls">{{loadErrorMessage}}，点击重试</view>
+        <view wx:elif="{{visiblePolls.length === 0}}" class="empty-state">暂无统计表</view>
+        <block wx:else><poll-card wx:for="{{visiblePolls}}" wx:key="id" poll="{{item}}" bind:open="openPoll" /></block>
+      </view>
+    </view>
+  </view>
+
+  <view class="main" wx:else>
+    <view class="sheet profile-sheet">
+      <view class="identity">
+        <view class="avatar {{demoSignedIn ? 'avatar-signed' : ''}}"><image class="avatar-icon" src="/assets/icons/person-{{demoSignedIn ? 'teal' : 'muted'}}.svg" mode="aspectFit"/></view>
+        <view class="identity-text">
+          <view class="identity-title"><text class="serif profile-name">{{nickname}}</text><text class="identity-badge">{{demoSignedIn ? '演示登录' : '游客模式'}}</text></view>
+          <text class="hero-copy">{{demoSignedIn ? '仅预览登录状态，未绑定真实微信账号' : '未绑定微信账号，不影响发起、加入与标注'}}</text>
+        </view>
+      </view>
+      <view class="profile-login" wx:if="{{!demoSignedIn}}">
+        <button size="mini" class="primary-button" hover-class="pressed" bindtap="previewLogin"><image class="icon" src="/assets/icons/chat-white.svg" mode="aspectFit"/>微信授权登录</button>
+        <text class="login-hint">游客记录保存在本机，不登录也可发起、加入与标注</text>
+      </view>
+      <view class="profile-stats">
+        <view class="stat"><text class="stat-value mono teal">{{stats.created}}</text><text>我发起的</text></view>
+        <view class="stat"><text class="stat-value mono">{{stats.joined}}</text><text>我参与的</text></view>
+      </view>
+    </view>
+    <view class="actions-sheet">
+      <view aria-role="button" class="profile-row" hover-class="pressed" bindtap="editNickname"><image class="icon" src="/assets/icons/badge-teal.svg" mode="aspectFit"/><text class="row-name">修改标注显示昵称</text><text class="row-value">{{nickname}}</text><image class="icon icon-small" src="/assets/icons/chevron-muted.svg" mode="aspectFit"/></view>
+      <view aria-role="button" class="profile-row" hover-class="pressed" bindtap="showAbout"><image class="icon" src="/assets/icons/info-teal.svg" mode="aspectFit"/><text class="row-name">关于哪天有空统计表</text><text class="row-value mono">v1.0</text><image class="icon icon-small" src="/assets/icons/chevron-muted.svg" mode="aspectFit"/></view>
+    </view>
+    <button size="mini" wx:if="{{demoSignedIn}}" class="secondary-button logout" bindtap="logout">退出登录</button>
+  </view>
+
+  <view class="tab-bar">
+    <view aria-role="button" class="tab {{tab === 'polls' ? 'active' : ''}}" data-tab="polls" bindtap="switchTab"><image class="tab-icon" src="/assets/icons/calendar-{{tab === 'polls' ? 'teal' : 'muted'}}.svg" mode="aspectFit"/><text>统计表</text></view>
+    <view aria-role="button" class="tab {{tab === 'profile' ? 'active' : ''}}" data-tab="profile" bindtap="switchTab"><image class="tab-icon" src="/assets/icons/person-{{tab === 'profile' ? 'teal' : 'muted'}}.svg" mode="aspectFit"/><text>我的</text></view>
+  </view>
+
+  <view wx:if="{{joinOpen}}" class="modal-backdrop" catchtap="closeJoin">
+    <view class="join-modal" catchtap="stopBubble">
+      <view class="modal-heading"><text>输入 6 位数编号加入</text><view aria-role="button" class="modal-close" bindtap="closeJoin" aria-label="关闭弹窗">×</view></view>
+      <view class="join-field">
+        <text class="field-label">粘贴或输入统计表编号（如 284910）</text>
+        <input class="code-input mono" type="number" maxlength="6" placeholder="请输入 6 位数字编号" placeholder-class="code-placeholder" value="{{joinCode}}" bindinput="inputJoin" confirm-type="done" bindconfirm="confirmJoin" />
+        <text wx:if="{{joinError}}" class="join-error">{{joinError}}</text>
+      </view>
+      <view class="modal-actions"><button size="mini" class="cancel-button" bindtap="closeJoin" disabled="{{joining}}">取消</button><button size="mini" class="confirm-button" bindtap="confirmJoin" disabled="{{joining}}">{{joining ? '查询中…' : '加入统计表'}}</button></view>
+    </view>
+  </view>
+</view>
+

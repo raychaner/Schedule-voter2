@@ -1,0 +1,12 @@
+<view class="weekday-grid">
+  <text wx:for="{{weekdays}}" wx:key="*this" class="weekday">{{item}}</text>
+</view>
+<view class="date-grid">
+  <block wx:for="{{cells}}" wx:key="key">
+    <view wx:if="{{item.empty}}" class="day-empty"/>
+    <view aria-role="button" wx:else class="day {{item.locked ? 'locked' : (item.selected ? 'chosen' : '')}}" hover-class="day-pressed" data-key="{{item.key}}" data-locked="{{!!item.locked}}" bindtap="toggle" aria-label="{{item.label}}{{item.locked ? ' 已有候选日期' : (item.selected ? ' 已选' : ' 未选')}}">
+      <text class="day-number">{{item.day}}</text>
+      <text wx:if="{{item.selected || item.locked}}" class="day-check">✓</text>
+    </view>
+  </block>
+</view>

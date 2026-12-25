@@ -1,0 +1,723 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>哪天有空统计表 · 新建统计表</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'status-free': '#15803D',
+        'on-status-free': '#FFFFFF',
+        'status-free-bg': '#DCFCE7',
+        'on-status-free-bg': '#14532D',
+        'status-tentative': '#B45309',
+        'on-status-tentative': '#FFFFFF',
+        'status-tentative-bg': '#FEF3C7',
+        'on-status-tentative-bg': '#78350F',
+        'status-busy': '#DC2626',
+        'on-status-busy': '#FFFFFF',
+        'status-busy-bg': '#FEE2E2',
+        'on-status-busy-bg': '#7F1D1D',
+        'light-primary': '#00685F',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#008378',
+        'light-on-primary-container': '#F4FFFC',
+        'light-secondary': '#855300',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FEA619',
+        'light-on-secondary-container': '#684000',
+        'light-tertiary': '#924628',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#B05E3D',
+        'light-on-tertiary-container': '#FFFBFF',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F5FAF8',
+        'light-on-background': '#171D1C',
+        'light-surface': '#F5FAF8',
+        'light-surface-dim': '#D6DBD9',
+        'light-surface-bright': '#F5FAF8',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F0F5F2',
+        'light-surface-container': '#EAEFED',
+        'light-surface-container-high': '#E4E9E7',
+        'light-surface-container-highest': '#DEE4E1',
+        'light-on-surface': '#171D1C',
+        'light-surface-variant': '#D8E5E2',
+        'light-on-surface-variant': '#3D4947',
+        'light-outline': '#6D7A77',
+        'light-outline-variant': '#BCC9C6',
+        'light-inverse-surface': '#2C3130',
+        'light-inverse-on-surface': '#EDF2F0',
+        'light-inverse-primary': '#6BD8CB',
+        'dark-primary': '#6BD8CB',
+        'dark-on-primary': '#003732',
+        'dark-primary-container': '#29A195',
+        'dark-on-primary-container': '#00211D',
+        'dark-secondary': '#FFB95F',
+        'dark-on-secondary': '#472A00',
+        'dark-secondary-container': '#EE9800',
+        'dark-on-secondary-container': '#5B3800',
+        'dark-tertiary': '#FFB59A',
+        'dark-on-tertiary': '#591C02',
+        'dark-tertiary-container': '#D27956',
+        'dark-on-tertiary-container': '#390E00',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0F1413',
+        'dark-on-background': '#DEE4E1',
+        'dark-surface': '#0F1413',
+        'dark-surface-dim': '#0F1413',
+        'dark-surface-bright': '#353A39',
+        'dark-surface-container-lowest': '#0A0F0E',
+        'dark-surface-container-low': '#171D1C',
+        'dark-surface-container': '#1B2120',
+        'dark-surface-container-high': '#262B2A',
+        'dark-surface-container-highest': '#303635',
+        'dark-on-surface': '#DEE4E1',
+        'dark-surface-variant': '#3D4947',
+        'dark-on-surface-variant': '#BCC9C6',
+        'dark-outline': '#879391',
+        'dark-outline-variant': '#3D4947',
+        'dark-inverse-surface': '#DEE4E1',
+        'dark-inverse-on-surface': '#2C3130',
+        'dark-inverse-primary': '#006A61',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'page-margin': '16px',
+        'section': '24px',
+      },
+      fontFamily: {
+        'display': ['"Noto Serif SC"', 'sans-serif'],
+        'headline': ['"Noto Sans SC"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['26px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-num': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-surface flex flex-col pb-24 relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Contextual Task Flow Header (Back + Title + WeChat Capsule) -->
+    <header class="sticky top-0 z-30 bg-light-surface border-b border-light-outline-variant/50 px-page-margin pt-gutter-sm pb-gutter-sm">
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-xs min-w-0">
+          <a id="back-btn" href="home.html" aria-label="返回上一页" class="w-8 h-8 rounded-full inline-flex items-center justify-center text-light-on-surface hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+          </a>
+          <span class="font-title text-title-md text-light-on-surface truncate" data-design-text-token="title-md">新建统计表</span>
+        </div>
+
+        <!-- WeChat Mini Program Capsule -->
+        <div class="inline-flex items-center h-8 px-gutter-sm rounded-full bg-light-surface-container-lowest border border-light-outline-variant/70 gap-gutter-sm shrink-0" aria-label="小程序菜单">
+          <span class="material-symbols-outlined text-[18px] text-light-on-surface" aria-hidden="true">more_horiz</span>
+          <span class="w-px h-3.5 bg-light-outline-variant" aria-hidden="true"></span>
+          <span class="material-symbols-outlined text-[16px] text-light-on-surface" aria-hidden="true">radio_button_checked</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 flex flex-col gap-gutter-md px-page-margin pt-gutter-md">
+
+      <!-- Page Heading -->
+      <section class="flex flex-col gap-gutter-xs" aria-label="创建说明">
+        <h1 class="font-display text-display-lg-mobile text-light-on-surface text-balance" data-design-text-token="display-lg-mobile">发起一次时间统计</h1>
+        <p class="font-body text-body-md text-light-on-surface-variant text-pretty" data-design-text-token="body-md">
+          填好主题并点选开放投票的候选日期，群友就能用绿、黄、红标出各自有空的日子。
+        </p>
+      </section>
+
+      <!-- Step 1: Topic & Note -->
+      <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-light-surface-container-lowest rounded-lg p-gutter-md border border-light-outline-variant/80 shadow-[0_4px_16px_-4px_rgba(15,23,42,0.05)] flex flex-col gap-gutter-sm">
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="poll-title-input" class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">活动或会议主题</label>
+          <input id="poll-title-input" type="text" value="一月周末露营 &amp; 烧烤局" placeholder="例如：元旦跨年聚餐 &amp; 桌游局" maxlength="32" class="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low/50 px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant/70 focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+        </div>
+
+        <!-- Quick Topic Chips -->
+        <div class="flex items-center gap-gutter-xs overflow-x-auto pb-gutter-xs" role="group" aria-label="常用主题模板">
+          <button type="button" data-topic="周末聚餐 &amp; 桌游" data-component-id="chip-action" data-component-type="chip" data-component-variant="action" class="topic-preset-chip inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface shrink-0 hover:border-light-primary transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">周末聚餐</span>
+          </button>
+          <button type="button" data-topic="户外露营 &amp; 烧烤" data-component-id="chip-action" data-component-type="chip" data-component-variant="action" class="topic-preset-chip inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface shrink-0 hover:border-light-primary transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">户外露营</span>
+          </button>
+          <button type="button" data-topic="部门团建活动" data-component-id="chip-action" data-component-type="chip" data-component-variant="action" class="topic-preset-chip inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface shrink-0 hover:border-light-primary transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">部门团建</span>
+          </button>
+          <button type="button" data-topic="项目复盘同步会" data-component-id="chip-action" data-component-type="chip" data-component-variant="action" class="topic-preset-chip inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface shrink-0 hover:border-light-primary transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">项目同步会</span>
+          </button>
+        </div>
+
+        <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-light-outline-variant/40">
+          <label for="poll-note-input" class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">补充说明（选填）</label>
+          <input id="poll-note-input" type="text" value="大家标完后我来统一订营地位置" placeholder="时间段、地点偏好或提醒事项" maxlength="60" class="w-full rounded-md border border-light-outline-variant bg-light-surface-container-low/50 px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant/70 focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+        </div>
+      </article>
+
+      <!-- Step 2: Candidate Dates Calendar Picker -->
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest rounded-xl p-gutter-md border border-light-outline-variant/80 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.06)] flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex flex-col gap-0.5">
+            <h2 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">选择可投票日期</h2>
+            <p class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">点选日期即可加入或取消候选</p>
+          </div>
+          <span id="selected-count-badge" class="font-mono text-mono-sm text-light-primary bg-light-surface-container-low border border-light-primary/20 px-gutter-sm py-0.5 rounded-full tabular-nums shrink-0" data-design-text-token="mono-sm">已选 6 天</span>
+        </div>
+
+        <!-- Month Navigation: Left/Right Buttons with Clickable Centered Year-Month -->
+        <div class="flex items-center justify-between gap-gutter-sm px-gutter-xs" aria-label="切换月份">
+          <button id="prev-month-btn" type="button" aria-label="上个月" class="w-9 h-9 rounded-full bg-light-surface-container-low border border-light-outline-variant inline-flex items-center justify-center text-light-on-surface hover:border-light-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">chevron_left</span>
+          </button>
+          <button id="picker-month-trigger" type="button" aria-haspopup="dialog" aria-expanded="false" class="inline-flex items-center gap-1 px-gutter-md py-1.5 rounded-full bg-light-surface-container-low border border-light-outline-variant/80 hover:border-light-primary transition-colors duration-state-change ease-state-change">
+            <span id="picker-month-label" class="font-title text-title-md text-light-on-surface tabular-nums" data-design-text-token="title-md">2026年12月</span>
+            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant" aria-hidden="true">expand_more</span>
+          </button>
+          <button id="next-month-btn" type="button" aria-label="下个月" class="w-9 h-9 rounded-full bg-light-surface-container-low border border-light-outline-variant inline-flex items-center justify-center text-light-on-surface hover:border-light-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">chevron_right</span>
+          </button>
+        </div>
+
+        <!-- Quick Selection Shortcuts -->
+        <div class="flex items-center justify-between gap-gutter-xs bg-light-surface-container-low rounded-md p-gutter-xs">
+          <div class="flex items-center gap-gutter-xs flex-wrap">
+            <button id="toggle-weekends-btn" type="button" aria-pressed="false" class="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:border-light-primary transition-colors duration-state-change ease-state-change" data-design-text-token="label-sm">本月周末</button>
+            <button id="toggle-workdays-btn" type="button" aria-pressed="false" class="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:border-light-primary transition-colors duration-state-change ease-state-change" data-design-text-token="label-sm">本月工作日</button>
+            <button id="select-all-month-btn" type="button" aria-pressed="false" class="px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:border-light-primary transition-colors duration-state-change ease-state-change" data-design-text-token="label-sm">本月全选</button>
+          </div>
+          <button id="clear-month-btn" type="button" class="px-gutter-xs py-1 font-label text-label-sm text-light-primary hover:underline shrink-0" data-design-text-token="label-sm">清空本月</button>
+        </div>
+
+        <!-- Weekday Row -->
+        <div class="grid grid-cols-7 gap-gutter-xs text-center">
+          <span class="font-label text-label-sm text-light-on-surface-variant py-gutter-xs" data-design-text-token="label-sm">日</span>
+          <span class="font-label text-label-sm text-light-on-surface-variant py-gutter-xs" data-design-text-token="label-sm">一</span>
+          <span class="font-label text-label-sm text-light-on-surface-variant py-gutter-xs" data-design-text-token="label-sm">二</span>
+          <span class="font-label text-label-sm text-light-on-surface-variant py-gutter-xs" data-design-text-token="label-sm">三</span>
+          <span class="font-label text-label-sm text-light-on-surface-variant py-gutter-xs" data-design-text-token="label-sm">四</span>
+          <span class="font-label text-label-sm text-light-on-surface-variant py-gutter-xs" data-design-text-token="label-sm">五</span>
+          <span class="font-label text-label-sm text-light-on-surface-variant py-gutter-xs" data-design-text-token="label-sm">六</span>
+        </div>
+
+        <!-- Calendar Grid -->
+        <div id="picker-calendar-grid" class="grid grid-cols-7 gap-gutter-xs" role="grid" aria-label="候选日期日历">
+          <!-- Rendered by script -->
+        </div>
+
+        <!-- Selected Dates Preview Strip -->
+        <div class="flex flex-col gap-gutter-xs pt-gutter-xs border-t border-light-outline-variant/50">
+          <span class="font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">已选候选日期</span>
+          <div id="selected-dates-preview" class="flex items-center gap-gutter-xs flex-wrap">
+            <!-- Rendered by script -->
+          </div>
+        </div>
+      </article>
+
+    </main>
+
+    <!-- Bottom Sticky Action Bar -->
+    <footer class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[390px] z-30 bg-light-surface-container-lowest border-t border-light-outline-variant/70 px-page-margin py-gutter-sm">
+      <a id="create-submit-btn" href="results.html" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="w-full inline-flex items-center justify-center gap-gutter-xs bg-light-primary text-light-on-primary px-gutter-md py-gutter-sm min-h-11 rounded-full shadow-sm hover:bg-light-primary-container transition-colors duration-state-change ease-state-change">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check_circle</span>
+        <span class="font-label text-label-lg" data-design-text-token="label-lg">生成统计表</span>
+      </a>
+    </footer>
+
+    <!-- Toast Feedback -->
+    <div id="toast-banner" hidden role="status" aria-live="polite" class="fixed top-14 left-1/2 -translate-x-1/2 z-40 px-gutter-md py-gutter-sm rounded-full bg-light-inverse-surface text-light-inverse-on-surface shadow-md flex items-center gap-gutter-xs">
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">check_circle</span>
+      <span id="toast-text" class="font-label text-label-sm" data-design-text-token="label-sm">已生成统计表</span>
+    </div>
+
+    <!-- Year-Month Picker Modal (Hidden by default) -->
+    <div id="year-month-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ym-modal-title" class="fixed inset-0 z-50 bg-light-on-surface/40 flex items-center justify-center px-page-margin">
+      <div class="w-full max-w-[340px] bg-light-surface-container-lowest rounded-xl p-gutter-md border border-light-outline-variant shadow-xl flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h3 id="ym-modal-title" class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">选择年月</h3>
+          <button id="ym-close-btn" type="button" aria-label="关闭弹窗" class="w-8 h-8 rounded-full inline-flex items-center justify-center text-light-on-surface-variant hover:bg-light-surface-container-low">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <!-- Year Selector Row -->
+        <div class="flex items-center justify-between gap-gutter-sm bg-light-surface-container-low rounded-lg p-gutter-xs">
+          <button id="ym-prev-year-btn" type="button" aria-label="上一年" class="w-9 h-9 rounded-full bg-light-surface-container-lowest border border-light-outline-variant inline-flex items-center justify-center text-light-on-surface hover:border-light-primary">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">chevron_left</span>
+          </button>
+          <span id="ym-year-label" class="font-title text-title-md text-light-on-surface tabular-nums" data-design-text-token="title-md">2026年</span>
+          <button id="ym-next-year-btn" type="button" aria-label="下一年" class="w-9 h-9 rounded-full bg-light-surface-container-lowest border border-light-outline-variant inline-flex items-center justify-center text-light-on-surface hover:border-light-primary">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">chevron_right</span>
+          </button>
+        </div>
+
+        <!-- 12 Months Grid -->
+        <div id="ym-months-grid" class="grid grid-cols-4 gap-gutter-xs">
+          <!-- Rendered by script -->
+        </div>
+
+        <div class="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant/50">
+          <button id="ym-today-btn" type="button" class="px-gutter-sm py-1.5 font-label text-label-sm text-light-primary hover:underline" data-design-text-token="label-sm">回到本月</button>
+          <button id="ym-cancel-btn" type="button" class="px-gutter-md py-1.5 rounded-full bg-light-surface-container-low border border-light-outline-variant font-label text-label-sm text-light-on-surface" data-design-text-token="label-sm">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Unsaved Changes Leave Confirmation Modal -->
+    <div id="unsaved-leave-modal" hidden role="dialog" aria-modal="true" aria-labelledby="unsaved-modal-title" class="fixed inset-0 z-50 bg-light-on-surface/40 flex items-center justify-center px-page-margin">
+      <div class="w-full max-w-[340px] bg-light-surface-container-lowest rounded-xl p-gutter-md shadow-xl border border-light-outline-variant/80 flex flex-col gap-gutter-md">
+        <div class="flex items-start gap-gutter-sm">
+          <span class="w-9 h-9 rounded-full bg-status-tentative-bg text-on-status-tentative-bg inline-flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">warning</span>
+          </span>
+          <div class="flex flex-col gap-1">
+            <h3 id="unsaved-modal-title" class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">有未保存的统计表内容</h3>
+            <p class="font-body text-body-md text-light-on-surface-variant text-pretty" data-design-text-token="body-md">当前填写的主题或候选日期尚未生成统计表，返回首页将不会保留这些改动。</p>
+          </div>
+        </div>
+        <div class="flex flex-col gap-gutter-xs">
+          <a id="leave-save-btn" href="results.html" class="w-full min-h-11 inline-flex items-center justify-center rounded-full bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors duration-state-change ease-state-change" data-design-text-token="label-lg">保存并生成</a>
+          <div class="grid grid-cols-2 gap-gutter-xs">
+            <a id="leave-discard-btn" href="home.html" class="min-h-10 inline-flex items-center justify-center rounded-full bg-status-busy-bg text-on-status-busy-bg border border-status-busy/25 font-label text-label-sm hover:opacity-90 transition-opacity duration-state-change ease-state-change" data-design-text-token="label-sm">放弃并返回</a>
+            <button id="leave-stay-btn" type="button" class="min-h-10 rounded-full bg-light-surface-container-low text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change ease-state-change" data-design-text-token="label-sm">继续编辑</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      // Default to current month (Dec 2026); past months & dates remain unlocked
+      const TODAY_YEAR = 2026;
+      const TODAY_MONTH = 12;
+      let activeYear = TODAY_YEAR;
+      let activeMonth = TODAY_MONTH; // 1-12
+      let modalYear = activeYear;
+      let selectedDates = new Set([
+        '2026-12-26',
+        '2026-12-27',
+        '2026-12-31',
+        '2027-01-01',
+        '2027-01-02',
+        '2027-01-03'
+      ]);
+      let toastTimer = null;
+
+      function showToast(msg) {
+        const banner = document.getElementById('toast-banner');
+        const text = document.getElementById('toast-text');
+        text.textContent = msg;
+        banner.hidden = false;
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          banner.hidden = true;
+        }, 2000);
+      }
+
+      function formatDateChip(dateStr) {
+        const parts = dateStr.split('-');
+        const m = parseInt(parts[1], 10);
+        const d = parseInt(parts[2], 10);
+        const dt = new Date(parseInt(parts[0], 10), m - 1, d);
+        const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+        return m + '月' + d + '日 ' + weekdays[dt.getDay()];
+      }
+
+      function getSelectableDaysInActiveMonth() {
+        const daysInMonth = new Date(activeYear, activeMonth, 0).getDate();
+        const mm = activeMonth < 10 ? '0' + activeMonth : '' + activeMonth;
+        const result = [];
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dd = d < 10 ? '0' + d : '' + d;
+          const dateStr = activeYear + '-' + mm + '-' + dd;
+          const dow = new Date(activeYear, activeMonth - 1, d).getDay();
+          result.push({
+            dateStr: dateStr,
+            isWeekend: dow === 0 || dow === 6
+          });
+        }
+        return result;
+      }
+
+      function updateShortcutStates() {
+        const selectable = getSelectableDaysInActiveMonth();
+        const weekends = selectable.filter(function (x) { return x.isWeekend; });
+        const workdays = selectable.filter(function (x) { return !x.isWeekend; });
+
+        const allWeekendsSelected = weekends.length > 0 && weekends.every(function (x) { return selectedDates.has(x.dateStr); });
+        const allWorkdaysSelected = workdays.length > 0 && workdays.every(function (x) { return selectedDates.has(x.dateStr); });
+        const allMonthSelected = selectable.length > 0 && selectable.every(function (x) { return selectedDates.has(x.dateStr); });
+
+        function applyChipStyle(btn, active) {
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          btn.className = active
+            ? 'px-gutter-sm py-1 rounded-full bg-light-primary text-light-on-primary border border-light-primary font-label text-label-sm transition-colors duration-state-change ease-state-change'
+            : 'px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:border-light-primary transition-colors duration-state-change ease-state-change';
+        }
+
+        applyChipStyle(document.getElementById('toggle-weekends-btn'), allWeekendsSelected);
+        applyChipStyle(document.getElementById('toggle-workdays-btn'), allWorkdaysSelected);
+        applyChipStyle(document.getElementById('select-all-month-btn'), allMonthSelected);
+      }
+
+      function renderMonthHeader() {
+        const label = document.getElementById('picker-month-label');
+        label.textContent = activeYear + '年' + activeMonth + '月';
+      }
+
+      function renderCalendarGrid() {
+        const grid = document.getElementById('picker-calendar-grid');
+        grid.innerHTML = '';
+        const firstDayOfWeek = new Date(activeYear, activeMonth - 1, 1).getDay();
+        const daysInMonth = new Date(activeYear, activeMonth, 0).getDate();
+
+        for (let i = 0; i < firstDayOfWeek; i++) {
+          const spacer = document.createElement('div');
+          spacer.setAttribute('aria-hidden', 'true');
+          spacer.className = 'min-h-[44px]';
+          grid.appendChild(spacer);
+        }
+
+        for (let d = 1; d <= daysInMonth; d++) {
+          const mm = activeMonth < 10 ? '0' + activeMonth : '' + activeMonth;
+          const dd = d < 10 ? '0' + d : '' + d;
+          const dateStr = activeYear + '-' + mm + '-' + dd;
+          const isSelected = selectedDates.has(dateStr);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+
+          btn.className = isSelected
+            ? 'flex flex-col items-center justify-center gap-0.5 rounded-md min-h-[44px] bg-light-primary text-light-on-primary border border-light-primary shadow-sm transition-colors duration-state-change ease-state-change'
+            : 'flex flex-col items-center justify-center gap-0.5 rounded-md min-h-[44px] bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant hover:border-light-primary transition-colors duration-state-change ease-state-change';
+
+          btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+          btn.setAttribute('aria-label', formatDateChip(dateStr) + (isSelected ? ' 已选' : ' 未选'));
+          btn.innerHTML =
+            '<span class="font-mono text-mono-num tabular-nums leading-none" data-design-text-token="mono-num">' + d + '</span>' +
+            (isSelected
+              ? '<span class="material-symbols-outlined text-[12px] leading-none" aria-hidden="true">check</span>'
+              : '');
+
+          btn.addEventListener('click', function () {
+            if (selectedDates.has(dateStr)) {
+              selectedDates.delete(dateStr);
+            } else {
+              selectedDates.add(dateStr);
+            }
+            markUnsaved();
+            renderCalendarGrid();
+            renderSelectedPreview();
+            updateShortcutStates();
+          });
+
+          grid.appendChild(btn);
+        }
+        updateShortcutStates();
+      }
+
+      function renderSelectedPreview() {
+        const countBadge = document.getElementById('selected-count-badge');
+        const preview = document.getElementById('selected-dates-preview');
+        const sorted = Array.from(selectedDates).sort();
+
+        countBadge.textContent = '已选 ' + sorted.length + ' 天';
+        preview.innerHTML = '';
+
+        if (sorted.length === 0) {
+          preview.innerHTML = '<span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">请在上方日历点选至少 1 天作为候选日期</span>';
+          return;
+        }
+
+        sorted.forEach(function (dateStr) {
+          const pill = document.createElement('button');
+          pill.type = 'button';
+          pill.className = 'inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface font-label text-label-sm hover:border-light-primary transition-colors duration-state-change ease-state-change';
+          pill.setAttribute('aria-label', '移除 ' + formatDateChip(dateStr));
+          pill.innerHTML =
+            '<span data-design-text-token="label-sm">' + formatDateChip(dateStr) + '</span>' +
+            '<span class="material-symbols-outlined text-[14px] text-light-on-surface-variant" aria-hidden="true">close</span>';
+          pill.addEventListener('click', function () {
+            selectedDates.delete(dateStr);
+            markUnsaved();
+            renderCalendarGrid();
+            renderSelectedPreview();
+          });
+          preview.appendChild(pill);
+        });
+      }
+
+      function renderYearMonthModal() {
+        document.getElementById('ym-year-label').textContent = modalYear + '年';
+        const grid = document.getElementById('ym-months-grid');
+        grid.innerHTML = '';
+        for (let m = 1; m <= 12; m++) {
+          const isCurrent = (modalYear === activeYear && m === activeMonth);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isCurrent
+            ? 'py-gutter-sm rounded-md bg-light-primary text-light-on-primary font-label text-label-sm transition-colors duration-state-change ease-state-change'
+            : 'py-gutter-sm rounded-md bg-light-surface-container-low text-light-on-surface border border-light-outline-variant/70 hover:border-light-primary font-label text-label-sm transition-colors duration-state-change ease-state-change';
+          btn.setAttribute('data-design-text-token', 'label-sm');
+          btn.textContent = m + '月';
+          btn.addEventListener('click', function () {
+            activeYear = modalYear;
+            activeMonth = m;
+            closeYearMonthModal();
+            renderMonthHeader();
+            renderCalendarGrid();
+          });
+          grid.appendChild(btn);
+        }
+      }
+
+      function openYearMonthModal() {
+        modalYear = activeYear;
+        renderYearMonthModal();
+        document.getElementById('year-month-modal').hidden = false;
+        document.getElementById('picker-month-trigger').setAttribute('aria-expanded', 'true');
+      }
+
+      function closeYearMonthModal() {
+        document.getElementById('year-month-modal').hidden = true;
+        document.getElementById('picker-month-trigger').setAttribute('aria-expanded', 'false');
+      }
+
+      document.getElementById('picker-month-trigger').addEventListener('click', openYearMonthModal);
+      document.getElementById('ym-close-btn').addEventListener('click', closeYearMonthModal);
+      document.getElementById('ym-cancel-btn').addEventListener('click', closeYearMonthModal);
+      document.getElementById('year-month-modal').addEventListener('click', function (e) {
+        if (e.target === this) closeYearMonthModal();
+      });
+      document.getElementById('ym-prev-year-btn').addEventListener('click', function () {
+        modalYear -= 1;
+        renderYearMonthModal();
+      });
+      document.getElementById('ym-next-year-btn').addEventListener('click', function () {
+        modalYear += 1;
+        renderYearMonthModal();
+      });
+      document.getElementById('ym-today-btn').addEventListener('click', function () {
+        activeYear = TODAY_YEAR;
+        activeMonth = TODAY_MONTH;
+        closeYearMonthModal();
+        renderMonthHeader();
+        renderCalendarGrid();
+      });
+
+      document.querySelectorAll('.topic-preset-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          document.getElementById('poll-title-input').value = chip.getAttribute('data-topic');
+          markUnsaved();
+        });
+      });
+
+      document.getElementById('prev-month-btn').addEventListener('click', function () {
+        activeMonth -= 1;
+        if (activeMonth < 1) {
+          activeMonth = 12;
+          activeYear -= 1;
+        }
+        renderMonthHeader();
+        renderCalendarGrid();
+      });
+
+      document.getElementById('next-month-btn').addEventListener('click', function () {
+        activeMonth += 1;
+        if (activeMonth > 12) {
+          activeMonth = 1;
+          activeYear += 1;
+        }
+        renderMonthHeader();
+        renderCalendarGrid();
+      });
+
+      document.getElementById('toggle-weekends-btn').addEventListener('click', function () {
+        const weekends = getSelectableDaysInActiveMonth().filter(function (x) { return x.isWeekend; });
+        const allSelected = weekends.length > 0 && weekends.every(function (x) { return selectedDates.has(x.dateStr); });
+        weekends.forEach(function (x) {
+          if (allSelected) selectedDates.delete(x.dateStr);
+          else selectedDates.add(x.dateStr);
+        });
+        markUnsaved();
+        renderCalendarGrid();
+        renderSelectedPreview();
+        showToast(allSelected ? '已取消选中' + activeMonth + '月周末' : '已选中' + activeMonth + '月全部周末');
+      });
+
+      let hasUnsavedChanges = false;
+      function markUnsaved() {
+        hasUnsavedChanges = true;
+      }
+
+      document.querySelectorAll('main input, main textarea').forEach(function (el) {
+        el.addEventListener('input', markUnsaved);
+      });
+
+      document.getElementById('toggle-workdays-btn').addEventListener('click', function () {
+        const workdays = getSelectableDaysInActiveMonth().filter(function (x) { return !x.isWeekend; });
+        const allSelected = workdays.length > 0 && workdays.every(function (x) { return selectedDates.has(x.dateStr); });
+        workdays.forEach(function (x) {
+          if (allSelected) selectedDates.delete(x.dateStr);
+          else selectedDates.add(x.dateStr);
+        });
+        markUnsaved();
+        renderCalendarGrid();
+        renderSelectedPreview();
+        showToast(allSelected ? '已取消选中' + activeMonth + '月工作日' : '已选中' + activeMonth + '月全部工作日');
+      });
+
+      document.getElementById('select-all-month-btn').addEventListener('click', function () {
+        const selectable = getSelectableDaysInActiveMonth();
+        const allSelected = selectable.length > 0 && selectable.every(function (x) { return selectedDates.has(x.dateStr); });
+        selectable.forEach(function (x) {
+          if (allSelected) selectedDates.delete(x.dateStr);
+          else selectedDates.add(x.dateStr);
+        });
+        markUnsaved();
+        renderCalendarGrid();
+        renderSelectedPreview();
+        showToast(allSelected ? '已取消全选' + activeMonth + '月' : '已全选' + activeMonth + '月可选日期');
+      });
+
+      document.getElementById('clear-month-btn').addEventListener('click', function () {
+        getSelectableDaysInActiveMonth().forEach(function (x) {
+          selectedDates.delete(x.dateStr);
+        });
+        markUnsaved();
+        renderCalendarGrid();
+        renderSelectedPreview();
+        showToast('已清空' + activeMonth + '月所选日期');
+      });
+
+      const unsavedModal = document.getElementById('unsaved-leave-modal');
+      function openUnsavedModal() {
+        unsavedModal.hidden = false;
+      }
+      function closeUnsavedModal() {
+        unsavedModal.hidden = true;
+      }
+
+      document.getElementById('back-btn').addEventListener('click', function (e) {
+        if (hasUnsavedChanges) {
+          e.preventDefault();
+          openUnsavedModal();
+        }
+      });
+
+      unsavedModal.addEventListener('click', function (e) {
+        if (e.target === unsavedModal) closeUnsavedModal();
+      });
+      document.getElementById('leave-stay-btn').addEventListener('click', closeUnsavedModal);
+      document.getElementById('leave-discard-btn').addEventListener('click', function () {
+        hasUnsavedChanges = false;
+        closeUnsavedModal();
+      });
+
+      function validateCreatePoll() {
+        const title = document.getElementById('poll-title-input').value.trim();
+        if (!title) {
+          showToast('请先填写活动或会议主题');
+          return false;
+        }
+        if (selectedDates.size === 0) {
+          showToast('请至少选择 1 个候选日期');
+          return false;
+        }
+        hasUnsavedChanges = false;
+        return true;
+      }
+
+      document.getElementById('leave-save-btn').addEventListener('click', function (e) {
+        closeUnsavedModal();
+        if (!validateCreatePoll()) {
+          e.preventDefault();
+        }
+      });
+
+      document.getElementById('create-submit-btn').addEventListener('click', function (e) {
+        if (!validateCreatePoll()) {
+          e.preventDefault();
+        }
+      });
+
+      renderMonthHeader();
+      renderCalendarGrid();
+      renderSelectedPreview();
+    })();
+  </script>
+
+<script src="preview-navigation.js"></script>
+</body></html>

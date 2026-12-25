@@ -1,0 +1,115 @@
+<view class="results-page">
+  <view class="header" style="padding-top: {{statusBarHeight}}px;">
+    <view class="header-inner" style="height: {{navHeight}}px; padding-right: {{navRight}}px;">
+      <view class="back-button" aria-role="button" aria-label="{{mode === 'vote' ? '返回统计' : '返回首页'}}" bindtap="requestBack"><image class="icon" src="/assets/icons/back-muted.svg" mode="aspectFit"/></view><text class="header-title">{{mode === 'vote' ? '标注我的时间' : '哪天有空统计表'}}</text>
+    </view>
+  </view>
+  <view wx:if="{{loading || loadError || !poll}}" class="state-page">
+    <text>{{loading ? '正在加载…' : (loadError ? '加载失败' : '未找到统计表')}}</text>
+    <button wx:if="{{loadError}}" size="mini" class="primary-button" bindtap="reload">重试</button>
+    <button wx:if="{{!loading}}" size="mini" class="secondary-button" bindtap="requestBack">返回首页</button>
+  </view>
+  <view wx:else class="results-main">
+    <view wx:if="{{mode === 'summary'}}" class="overview">
+      <view class="title-row"><text class="poll-title serif">{{poll.title}}</text><text class="demo-tag">{{poll.isDemo ? '演示数据' : '本地记录'}}</text></view>
+      <text class="byline">由 <text class="creator">{{poll.creator}}</text> 发起 · <text class="mono">{{poll.submittedCount}}</text> 人已填写</text>
+      <text wx:if="{{poll.note}}" class="note">备注：{{poll.note}}</text>
+      <view class="code-row"><text class="code-chip mono">编号 {{poll.code}}</text><view class="copy-chip" aria-role="button" bindtap="copyCode"><image class="tiny-icon" src="/assets/icons/copy-teal.svg" mode="aspectFit"/>复制</view></view>
+      <scroll-view wx:if="{{avatars.length}}" class="members-scroll" scroll-x show-scrollbar="{{false}}"><view class="members-list"><view wx:for="{{avatars}}" wx:key="id" class="member-chip"><view class="member-avatar" style="background: {{item.color}};">{{item.letter}}</view><text>{{item.name}}</text></view></view></scroll-view>
+      <view wx:if="{{poll.createdByMe && mode === 'summary'}}" class="wide-action edit-action" aria-role="button" bindtap="openEdit"><image class="icon" src="/assets/icons/edit-teal.svg" mode="aspectFit"/>编辑统计表 · 修改备注或新增日期</view>
+      <view class="wide-action share-action" aria-role="button" bindtap="sharePreview"><image class="icon" src="/assets/icons/share-white.svg" mode="aspectFit"/>转发到微信群 · 邀请好友填写</view>
+    </view>
+
+    <view wx:if="{{mode === 'summary'}}" id="recommendation-card" class="sheet recommendation">
+      <view class="recommendation-heading"><view class="recommendation-title"><image class="icon" src="/assets/icons/check-green.svg" mode="aspectFit"/><text>最佳推荐日期</text></view><text class="recommendation-badge mono {{recommendationKind === 'all-free' ? 'status-free' : (recommendationKind === 'best-effort' ? 'status-tentative' : 'status-unanswered')}}">{{recommendationBadge}}</text></view>
+      <text class="body-copy">{{recommendationText}}</text>
+      <view class="recommendation-footer"><text>点击下方日期可查看成员详情</text><view wx:if="{{recommendationCopy}}" class="link-action" aria-role="button" bindtap="copyBest"><image class="tiny-icon" src="/assets/icons/copy-teal.svg" mode="aspectFit"/>复制推荐</view></view>
+    </view>
+    <view id="vote-entry" class="vote-entry {{mode === 'vote' ? 'vote-entry-active' : ''}}">
+      <button size="mini" class="primary-button vote-main" bindtap="primaryAction" disabled="{{saving}}"><image class="icon" src="/assets/icons/{{mode === 'vote' ? 'check-white' : 'edit-white'}}.svg" mode="aspectFit"/>{{saving ? '正在保存…' : (mode === 'vote' ? '完成并返回统计' : '去标注我的时间')}}</button>
+    </view>
+
+    <view id="calendar-card" class="sheet calendar-card {{mode === 'vote' ? 'calendar-vote' : ''}}">
+      <view class="calendar-heading"><text class="calendar-title serif">{{mode === 'vote' ? '我的日历' : '投票日历'}}</text><text class="span-badge mono">{{spanLabel}}</text></view>
+      <view wx:if="{{mode === 'vote'}}" class="vote-instructions">
+        <view class="vote-instruction-heading"><text class="body-copy">点选日期切换可用状态</text><view class="link-action" aria-role="button" bindtap="resetDraft">清空重标</view></view>
+        <text class="small-text">有空 → 待定 → 不行，循环切换；长按日期添加备注</text>
+        <text class="small-text {{dirty ? 'unsaved-hint' : ''}}">{{dirty ? '标注尚未保存，点击「完成并返回统计」提交。' : '未点击的日期保持原有标注；空白表示未标注。'}}</text>
+      </view>
+      <scroll-view wx:if="{{allMonths.length > 3}}" class="months-scroll" scroll-x show-scrollbar="{{false}}"><view class="month-tabs"><view wx:for="{{allMonths}}" wx:key="key" class="month-tab {{item.key === activeMonth ? 'month-active' : ''}}" aria-role="button" data-key="{{item.key}}" bindtap="pickMonth">{{item.title}}</view></view></scroll-view>
+      <view class="legend-bar"><view class="legend-item"><view class="dot dot-free"/>{{mode === 'vote' ? '我有空' : '全员有空'}}</view><view class="legend-item"><view class="dot dot-tentative"/>{{mode === 'vote' ? '我待定' : '有人待定'}}</view><view class="legend-item"><view class="dot dot-busy"/>{{mode === 'vote' ? '我不行' : '有人不行'}}</view></view>
+      <view class="weekday-grid"><text wx:for="{{weekdays}}" wx:key="*this" class="weekday">{{item}}</text></view>
+      <view wx:for="{{visibleMonths}}" wx:for-item="month" wx:key="key" class="month-block">
+        <view class="month-heading"><text class="section-title">{{month.title}}</text><text class="small-text mono">{{month.count}} 天可选</text></view>
+        <view class="date-grid">
+          <block wx:for="{{month.cells}}" wx:for-item="cell" wx:key="key">
+            <view wx:if="{{cell.empty}}" class="cell-empty"/>
+            <view wx:elif="{{!cell.candidate}}" class="cell-disabled mono">{{cell.day}}</view>
+            <view wx:else class="date-cell status-{{cell.status}} {{selectedDate === cell.key ? 'cell-selected' : ''}}" aria-role="button" aria-label="{{cell.label}} {{cell.subLabel}}{{cell.hasNote ? ' 有备注' : ''}}" data-key="{{cell.key}}" bindtap="tapDate" bindlongpress="openDateNote" hover-class="pressed"><image wx:if="{{cell.hasNote}}" class="cell-note-icon" src="/assets/icons/edit-teal.svg" mode="aspectFit"/><text class="cell-number mono">{{cell.day}}</text><view class="cell-sub"><view class="tiny-dot dot-{{cell.status}}"/><text class="mono">{{cell.subLabel}}</text></view></view>
+          </block>
+        </view>
+      </view>
+      <view wx:if="{{mode === 'vote'}}" class="note-chip-section">
+        <text class="field-label">已标注／备注日期 · 点击小笔编辑备注</text>
+        <text wx:if="{{!noteChips.length}}" class="small-text">标注日期后将在这里显示</text>
+        <view wx:else class="note-chip-list">
+          <view wx:for="{{noteChips}}" wx:key="key" class="note-chip status-{{item.status}} {{item.hasNote ? 'note-chip-filled' : ''}}" aria-role="button" aria-label="{{item.label}} {{item.statusText}} {{item.hasNote ? '编辑备注' : '添加备注'}}" data-key="{{item.key}}" bindtap="openDateNote">
+            <view class="tiny-dot dot-{{item.status}}"/><text>{{item.label}}</text><image class="note-chip-pen" src="/assets/icons/edit-teal.svg" mode="aspectFit"/>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{mode === 'summary'}}" class="details-section">
+      <view class="details-heading"><text class="section-title">每个日期的详情</text><text class="small-text mono">共 {{details.length}} 天</text></view>
+      <scroll-view scroll-x class="filters-scroll" show-scrollbar="{{false}}"><view class="filters"><view wx:for="{{filters}}" wx:key="key" class="filter {{item.key === filter ? 'filter-selected' : ''}}" aria-role="button" data-filter="{{item.key}}" bindtap="pickFilter"><view wx:if="{{item.key !== 'all'}}" class="tiny-dot dot-{{item.key}}"/>{{item.label}}</view></view></scroll-view>
+      <view wx:if="{{!details.length}}" class="empty-details">暂无符合筛选条件的日期</view>
+      <view wx:for="{{details}}" wx:for-item="date" wx:key="key" id="detail-{{date.key}}" class="sheet date-detail {{date.key === selectedDate ? 'detail-selected' : ''}}" aria-role="button" data-key="{{date.key}}" bindtap="tapDetail">
+        <view class="detail-heading"><view class="date-label"><text class="section-title">{{date.label}}</text><text wx:if="{{date.tag}}" class="date-tag">{{date.tag}}</text></view><text class="detail-badge status-{{date.status}}">{{date.badge}}</text></view>
+        <view class="detail-rows"><view wx:if="{{!date.rows.length}}" class="body-copy">暂无标注</view><view wx:for="{{date.rows}}" wx:key="status" class="detail-row"><view class="row-badge status-{{item.status}}"><view class="tiny-dot dot-{{item.status}}"/>{{item.label}}({{item.count}})</view><text class="names">{{item.names}}</text></view></view>
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{poll && !loading && !loadError}}" class="bottom-action {{mode === 'vote' ? 'bottom-vote' : ''}}">
+    <view wx:if="{{mode === 'summary'}}" class="secondary-button footer-share" aria-role="button" bindtap="sharePreview"><image class="icon" src="/assets/icons/share-teal.svg" mode="aspectFit"/>分享到微信群</view>
+    <button size="mini" class="primary-button footer-primary" bindtap="primaryAction" disabled="{{saving}}"><image class="icon" src="/assets/icons/{{mode === 'vote' ? 'check-white' : 'edit-white'}}.svg" mode="aspectFit"/>{{saving ? '正在保存…' : (mode === 'vote' ? '完成并返回统计' : '去标注我的时间')}}</button>
+  </view>
+
+  <view wx:if="{{mode === 'summary' && popoverDate}}" class="date-popover-layer">
+    <view class="date-popover-backdrop" catchtap="closeDatePopover" catchtouchmove="stopBubble"/>
+    <view class="date-popover-card" style="{{popoverStyle}}" catchtap="stopBubble">
+      <view class="popover-heading"><view class="date-label"><text class="section-title">{{popoverDate.label}}</text><text wx:if="{{popoverDate.tag}}" class="date-tag">{{popoverDate.tag}}</text></view></view>
+      <text class="popover-summary status-{{popoverDate.status}}">{{popoverDate.badge}}</text>
+      <view class="detail-rows"><view wx:if="{{!popoverDate.rows.length}}" class="body-copy">暂无标注</view><view wx:for="{{popoverDate.rows}}" wx:key="status" class="detail-row"><view class="row-badge status-{{item.status}}"><view class="tiny-dot dot-{{item.status}}"/>{{item.label}}({{item.count}})</view><text class="names">{{item.names}}</text></view></view>
+    </view>
+  </view>
+
+  <view wx:if="{{mode === 'vote' && noteKey}}" class="note-popover-layer">
+    <view class="note-popover-backdrop" catchtap="closeDateNote" catchtouchmove="stopBubble"/>
+    <view class="note-popover-card" catchtap="stopBubble">
+      <text class="section-title">{{noteLabel}} · 备注</text>
+      <textarea class="date-note-input" value="{{noteText}}" maxlength="{{noteLimit}}" placeholder="例如：晚上7点后有空" bindinput="inputDateNote" cursor-spacing="16" show-confirm-bar="{{false}}"/>
+      <text wx:if="{{!draft[noteKey]}}" class="small-text">此日尚未标注，备注不会改变可用状态。</text>
+      <view class="note-popover-footer"><text>点击窗外暂存，完成标注时提交</text><text class="mono">{{noteText.length}}/{{noteLimit}}</text></view>
+    </view>
+  </view>
+  <view wx:if="{{leaveOpen}}" class="modal-backdrop" catchtap="closeLeave"><view class="modal-card" catchtap="stopBubble">
+    <view class="leave-heading"><view class="warning-icon"><image class="icon" src="/assets/icons/warning-amber.svg" mode="aspectFit"/></view><view class="leave-text"><text class="section-title">有未保存的日程标注</text><text class="body-copy">返回统计前，要保存本次标注吗？放弃将恢复上次保存的标注。</text></view></view>
+    <button size="mini" class="primary-button" bindtap="saveAndBack" disabled="{{saving}}">保存并返回</button><view class="leave-secondary"><view class="discard-button" aria-role="button" bindtap="discardAndBack">放弃并返回</view><view class="stay-button" aria-role="button" bindtap="closeLeave">继续标注</view></view>
+  </view></view>
+
+  <view wx:if="{{editOpen}}" class="modal-backdrop" catchtap="closeEdit"><view class="modal-card edit-modal" catchtap="stopBubble">
+    <view class="modal-title-row"><text class="section-title">编辑统计表</text><view class="modal-close" aria-role="button" bindtap="closeEdit">×</view></view>
+    <scroll-view scroll-y class="edit-scroll"><view class="edit-body">
+      <view class="field"><text class="field-label">活动或会议主题</text><input class="form-input" value="{{editTitle}}" maxlength="32" placeholder="请输入统计表主题" bindinput="editInputTitle" disabled="{{editSaving}}"/></view>
+      <view class="field"><text class="field-label">补充说明（选填）</text><input class="form-input" value="{{editNote}}" maxlength="60" placeholder="时间段、地点偏好或提醒事项" bindinput="editInputNote" disabled="{{editSaving}}"/></view>
+      <view class="edit-heading"><view><text class="section-title">新增候选日期</text><text class="field-label">已有候选日期不可取消</text></view><text class="span-badge mono">新增 {{editAdded.length}} 天</text></view>
+      <view class="month-navigation"><view class="round-button" aria-role="button" data-delta="-1" bindtap="editShift"><image class="icon" src="/assets/icons/left-muted.svg" mode="aspectFit"/></view><text class="section-title">{{editYear}}年{{editMonth}}月</text><view class="round-button" aria-role="button" data-delta="1" bindtap="editShift"><image class="icon" src="/assets/icons/chevron-muted.svg" mode="aspectFit"/></view></view>
+      <candidate-calendar cells="{{editCells}}" bind:toggle="editPickDate"/>
+      <text class="field-label">灰色为已有日期，深绿色为本次新增。</text>
+    </view></scroll-view>
+    <view class="leave-secondary"><view class="stay-button" aria-role="button" bindtap="closeEdit">取消</view><button size="mini" class="primary-button edit-submit" bindtap="saveEdit" disabled="{{editSaving}}">{{editSaving ? '保存中…' : '保存修改'}}</button></view>
+  </view></view>
+</view>
+

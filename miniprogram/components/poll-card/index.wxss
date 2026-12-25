@@ -1,0 +1,24 @@
+.card { background: #fff; border: 1px solid rgba(188,201,198,.8); border-radius: 30rpx; padding: 30rpx; display: flex; flex-direction: column; gap: 15rpx; color: #171d1c; }
+.card.highlight { border-color: rgba(0,104,95,.4); box-shadow: 0 8rpx 30rpx -8rpx rgba(15,23,42,.05); }
+.pressed { opacity: .75; }
+.card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 15rpx; }
+.card-info { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 3rpx; }
+.card-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 30rpx; font-weight: 600; line-height: 1.5; }
+.card-meta { font-size: 26rpx; color: #3d4947; line-height: 1.5; word-break: break-all; }
+.mono { font-family: "JetBrains Mono", Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 23rpx; }
+.code { color: #00685f; }
+.badge { flex-shrink: 0; border-radius: 999rpx; padding: 4rpx 15rpx; display: flex; align-items: center; gap: 7rpx; font-size: 23rpx; font-weight: 500; white-space: nowrap; line-height: 1.4; }
+.badge-free { background: #dcfce7; color: #14532d; }
+.badge-pending { background: #fef3c7; color: #78350f; }
+.badge-neutral { background: white; color: #3d4947; border: 1px solid #bcc9c6; }
+.badge-dot { width: 12rpx; height: 12rpx; background: #15803d; border-radius: 50%; }
+.badge-icon { width: 26rpx; height: 26rpx; }
+.preview-row { border-top: 1px solid rgba(188,201,198,.4); padding-top: 8rpx; display: flex; justify-content: space-between; align-items: center; gap: 12rpx; }
+.previews { display: flex; flex-wrap: wrap; gap: 7rpx; }
+.preview-pill { padding: 4rpx 14rpx; border-radius: 12rpx; white-space: nowrap; font-weight: 500; }
+.preview-pill.free { background: #dcfce7; color: #14532d; }
+.preview-pill.tentative { background: #fef3c7; color: #78350f; }
+.preview-pill.busy { background: #fee2e2; color: #7f1d1d; }
+.detail { color: #00685f; flex-shrink: 0; display: flex; align-items: center; gap: 3rpx; font-size: 23rpx; }
+.candidate { color: #3d4947; font-size: 23rpx; }
+.small-icon { width: 29rpx; height: 29rpx; flex-shrink: 0; }

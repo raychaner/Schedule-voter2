@@ -1,0 +1,40 @@
+page {
+  --primary: #00685f;
+  --surface: #f5faf8;
+  --surface-low: #f0f5f2;
+  --surface-container: #eaefed;
+  --ink: #171d1c;
+  --muted: #3d4947;
+  --outline: #bcc9c6;
+  --free: #15803d;
+  --free-bg: #dcfce7;
+  --free-ink: #14532d;
+  --tentative: #b45309;
+  --tentative-bg: #fef3c7;
+  --tentative-ink: #78350f;
+  --busy: #dc2626;
+  --busy-bg: #fee2e2;
+  --share: #fea619;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 28rpx;
+  line-height: 1.5;
+}
+view, text, button, input, image { box-sizing: border-box; }
+button { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; }
+button::after { border: 0; }
+/* WeChat style v2 adds a native default button width. For genuine submit
+   buttons use size="mini" and size them with our own layout classes. */
+button[size="mini"] { width: auto; min-width: 0 !important; max-width: 100%; margin: 0; }
+.mono { font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.serif { font-family: "Noto Serif SC", "Songti SC", SimSun, serif; font-weight: 700; }
+.primary-button, .secondary-button, button.primary-button[size="mini"], button.secondary-button[size="mini"] { display: flex; align-items: center; justify-content: center; gap: 8rpx; min-height: 88rpx; border-radius: 999rpx; padding: 12rpx 30rpx; font-size: 27rpx; font-weight: 500; line-height: 1.5; }
+.primary-button, button.primary-button[size="mini"] { color: white; background: var(--primary); }
+.secondary-button, button.secondary-button[size="mini"] { color: var(--primary); background: white; border: 1px solid var(--outline); }
+.icon { width: 36rpx; height: 36rpx; flex-shrink: 0; display: block; }
+.icon-small { width: 30rpx; height: 30rpx; }
+.placeholder-page { padding: 32rpx; }
+.placeholder-card { background: white; border: 1px solid var(--outline); border-radius: 32rpx; padding: 32rpx; display: flex; flex-direction: column; gap: 24rpx; }
+.placeholder-title { font-size: 42rpx; font-weight: 700; }
+.muted { color: var(--muted); }

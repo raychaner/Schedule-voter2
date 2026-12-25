@@ -1,0 +1,11 @@
+{
+  "pages": ["pages/home/index", "pages/create/index", "pages/results/index"],
+  "window": {
+    "navigationBarTitleText": "哪天有空统计表",
+    "navigationBarBackgroundColor": "#F5FAF8",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F5FAF8"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}
