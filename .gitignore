@@ -1,0 +1,6 @@
+node_modules/
+project.private.config.json
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
