@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { View, Text, Image, ScrollView, type CommonEvent } from "@tarojs/components"
-import Taro, { useDidShow, useLoad } from "@tarojs/taro"
+import Taro, { useDidShow, useLoad, useShareAppMessage } from "@tarojs/taro"
 import { ScheduleButton, ScheduleHeader, ScheduleInput, ScheduleTextarea } from "../../components/schedule-ui"
 import { CandidateCalendar } from "../../components/candidate-calendar"
 import { backToHome, disableNativeLeaveAlert, navigationMetrics } from "../../services/platform/navigation"
 import { listenForDateHold } from "../../services/platform/date-long-press"
-import { polls, dataMode } from "../../services/poll"
+import { polls, dataMode, isValidJoinCode } from "../../services/poll"
 import { DATE_NOTE_LIMIT, PollConflictError, type DateAnswers, type DateNotes, type PollDetail } from "../../types/poll"
 import { buildCalendar, currentMonth, formatDateChip, shiftMonth, spansYears, toggleDate, WEEKDAYS } from "../../utils/calendar"
 import { getRecommendations, nextAnswer, ownAnswers, ownNotes, resultMonths, sameAnswers, summarizeDates, previewPolicy, statusLabel, type ResultMode, type ResultFilter, type DateSummary } from "../../utils/results"
@@ -48,6 +48,7 @@ function openPopoverAbove(key: string, event: CommonEvent) {
 
 export default function ResultsPage() {
   const [id, setId] = useState("")
+  const [inviteCode, setInviteCode] = useState("")
   const [poll, setPoll] = useState<PollDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -96,12 +97,15 @@ export default function ResultsPage() {
   const spanLabel = months.length ? months[0].key.replace("-", ".") + (months.length > 1 ? " – " + months[months.length - 1].key.replace("-", ".") : "") : ""
   const editCells = buildCalendar(editMonth.year, editMonth.month, editAdded).map(cell => ({ ...cell, locked: !!poll?.candidateDates.includes(cell.key) }))
 
-  async function reload(pollId: string, silent = false) {
+  async function reload(pollId: string, silent = false, invite = "") {
     const request = ++loadRequest.current
     if (!silent) { setLoading(true); setLoadError(false) }
     try {
-      const data = pollId ? await polls.getDetail(pollId) : null
+      const joined = !pollId && dataMode === "remote" && isValidJoinCode(invite) ? await polls.join(invite) : null
+      const targetId = pollId || joined?.id
+      const data = targetId ? await polls.getDetail(targetId) : null
       if (request !== loadRequest.current) return
+      if (joined && data) setId(joined.id)
       setPoll(data); setDraft(data ? ownAnswers(data) : {}); setDraftNotes(data ? ownNotes(data) : {})
     } catch {
       if (request !== loadRequest.current) return
@@ -115,11 +119,18 @@ export default function ResultsPage() {
     if (id && !loading && !loadError && mode === "summary" && !editOpen && !popover && !editLock.current) void reload(id, true)
   }
   useLoad(options => {
-    const key = options.id ?? ""
+    const invite = options.invite ?? ""
+    const key = invite ? "" : options.id ?? ""
     setId(key)
-    setMode(options.mode === "vote" ? "vote" : "summary")
-    void reload(key)
+    setInviteCode(invite)
+    setMode(!invite && options.mode === "vote" ? "vote" : "summary")
+    void reload(key, false, invite)
   })
+  const nativeShare = dataMode === "remote" && Taro.getEnv() === Taro.ENV_TYPE.WEAPP && !!poll && isValidJoinCode(poll.code)
+  useShareAppMessage(() => nativeShare && poll ? {
+    title: "邀请你填写日程",
+    path: "/pages/results/index?invite=" + encodeURIComponent(poll.code),
+  } : { title: "哪天有空统计表", path: "/pages/home/index" })
   useDidShow(refreshSummary)
   useEffect(() => () => { ++loadRequest.current }, [])
   useEffect(() => {
@@ -235,6 +246,7 @@ export default function ResultsPage() {
       if (result.confirm && poll) void copy(poll.code)
     } catch { toast("打开分享提示失败，请重试") }
   }
+  const shareProps = nativeShare ? { openType: "share" as const } : { onClick: () => { void sharePreview() } }
   function openEdit() {
     if (!poll?.createdByMe || mode !== "summary" || voteLock.current) return
     ++loadRequest.current
@@ -277,7 +289,7 @@ export default function ResultsPage() {
   const actionIcon = mode === "vote" ? checkWhite : editWhite
   return <View className={"schedule-page results-page" + (mode === "vote" && conflict ? " vote-conflict" : "")} onClick={popover ? () => setPopover(null) : undefined}>
     <ScheduleHeader title={mode === "vote" ? "标注我的时间" : "哪天有空统计表"} backLabel={mode === "vote" ? "返回统计" : "返回首页"} onBack={requestBack} />
-    {loading || loadError || !poll ? <View className="state-page"><Text>{loading ? "正在加载…" : loadError ? "加载失败" : "未找到统计表"}</Text>{loadError && <ScheduleButton className="primary-button" onClick={() => { void reload(id) }}>重试</ScheduleButton>}{!loading && <ScheduleButton className="secondary-button" onClick={requestBack}>返回首页</ScheduleButton>}</View> : <>
+    {loading || loadError || !poll ? <View className="state-page"><Text>{loading ? "正在加载…" : loadError ? "加载失败" : inviteCode ? "邀请无效或统计表已不存在" : "未找到统计表"}</Text>{loadError && <ScheduleButton className="primary-button" onClick={() => { void reload(id, false, inviteCode) }}>重试</ScheduleButton>}{!loading && <ScheduleButton className="secondary-button" onClick={requestBack}>返回首页</ScheduleButton>}</View> : <>
       <View className="results-main">
         {mode === "summary" && <>
           <View className="overview">
@@ -287,7 +299,7 @@ export default function ResultsPage() {
             <View className="code-row"><Text className="code-chip mono">编号 {poll.code}</Text><View className="copy-chip" aria-role="button" onClick={() => { void copy(poll.code) }}><Image className="tiny-icon" src={copyIcon} mode="aspectFit" />复制</View></View>
             {previewPolicy.showMemberAnswers && poll.members.length > 0 && <ScrollView className="members-scroll" scrollX showScrollbar={false}><View className="members-list">{poll.members.map((member, i) => <View className="member-chip" key={member.id}><View className="member-avatar" style={{ background: avatarColors[i % avatarColors.length] }}>{member.name.slice(0, 1)}</View><Text>{member.name}</Text></View>)}</View></ScrollView>}
             {poll.createdByMe && <View className="wide-action edit-action" aria-role="button" onClick={openEdit}><Image className="icon" src={editIcon} mode="aspectFit" />编辑统计表 · 修改备注或新增日期</View>}
-            <View className="wide-action share-action" aria-role="button" onClick={() => { void sharePreview() }}><Image className="icon" src={shareWhite} mode="aspectFit" />转发到微信群 · 邀请好友填写</View>
+            <ScheduleButton className="wide-action share-action" {...shareProps}><Image className="icon" src={shareWhite} mode="aspectFit" />转发到微信群 · 邀请好友填写</ScheduleButton>
           </View>
           <View id="recommendation-card" className="sheet recommendation">
             <View className="recommendation-heading"><View className="recommendation-title"><Image className="icon" src={checkGreen} mode="aspectFit" /><Text>最佳推荐日期</Text></View><Text className={"recommendation-badge mono status-" + (recommendation.kind === "all-free" ? "free" : recommendation.kind === "best-effort" ? "tentative" : "unanswered")}>{recommendationBadge}</Text></View>
@@ -328,7 +340,7 @@ export default function ResultsPage() {
           {details.map(date => <View key={date.key} id={"detail-" + date.key} className={"sheet date-detail " + (date.key === selectedDate ? "detail-selected" : "")} aria-role="button" onClick={() => pickDate(date.key)}><View className="detail-heading"><DateLabel date={date} /><Text className={"detail-badge status-" + date.status}>{date.badge}</Text></View><DetailRows date={date} /></View>)}
         </View>}
       </View>
-      <View className={"bottom-action " + (mode === "vote" ? "bottom-vote" : "")}>{mode === "vote" && !!conflict && <View className="save-conflict" role="alert">{conflict}</View>}{mode === "summary" && <View className="secondary-button footer-share" aria-role="button" onClick={() => { void sharePreview() }}><Image className="icon" src={shareTeal} mode="aspectFit" />分享到微信群</View>}<ScheduleButton className="primary-button footer-primary" disabled={saving} onClick={primaryAction}><Image className="icon" src={actionIcon} mode="aspectFit" />{actionText}</ScheduleButton></View>
+      <View className={"bottom-action " + (mode === "vote" ? "bottom-vote" : "")}>{mode === "vote" && !!conflict && <View className="save-conflict" role="alert">{conflict}</View>}{mode === "summary" && <ScheduleButton className="secondary-button footer-share" {...shareProps}><Image className="icon" src={shareTeal} mode="aspectFit" />分享到微信群</ScheduleButton>}<ScheduleButton className="primary-button footer-primary" disabled={saving} onClick={primaryAction}><Image className="icon" src={actionIcon} mode="aspectFit" />{actionText}</ScheduleButton></View>
     </>}
     {mode === "vote" && !!noteKey && <View className="note-popover-layer"><View className="note-popover-backdrop" onClick={closeDateNote} catchMove /><View className="note-popover-card" onClick={e => e.stopPropagation()}><Text className="section-title">{formatDateChip(noteKey, showYear)} · 备注</Text><ScheduleTextarea className="date-note-input" value={noteText} maxlength={DATE_NOTE_LIMIT} placeholder="例如：晚上7点后有空" onInput={e => inputDateNote(e.detail.value)} cursorSpacing={16} showConfirmBar={false} />{!draft[noteKey] && <Text className="small-text">此日尚未标注，备注不会改变可用状态。</Text>}<View className="note-popover-footer"><Text>点击窗外暂存，完成标注时提交</Text><Text className="mono">{noteText.length}/{DATE_NOTE_LIMIT}</Text></View></View></View>}
     {leaveOpen && <View className="modal-backdrop" onClick={() => setLeaveOpen(false)}><View className="modal-card" onClick={e => e.stopPropagation()}><View className="leave-heading"><View className="warning-icon"><Image className="icon" src={warning} mode="aspectFit" /></View><View className="leave-text"><Text className="section-title">有未保存的日程标注</Text><Text className="body-copy">返回统计前，要保存本次标注吗？放弃将恢复上次保存的标注。</Text></View></View><ScheduleButton className="primary-button" disabled={saving} onClick={() => { void saveVote() }}>保存并返回</ScheduleButton><View className="leave-secondary"><View className="discard-button" aria-role="button" onClick={() => { void discardVote() }}>放弃并返回</View><View className="stay-button" aria-role="button" onClick={() => setLeaveOpen(false)}>继续标注</View></View></View></View>}

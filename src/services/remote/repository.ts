@@ -1,12 +1,17 @@
 import Taro from '@tarojs/taro'
 import { Network } from '../../network'
-import { PollConflictError, type CreatePollInput, type DateAnswers, type DateNotes, type EditPollInput, type IdentityRepository, type LocalIdentity, type PollDetail, type PollListItem, type PollRepository } from '../../types/poll'
+import { PollConflictError, type CreatePollInput, type DateAnswers, type DateNotes, type EditPollInput, type IdentityRepository, type LocalIdentity, type PollDetail, type PollListItem, type PollRepository, type WechatLoginResult } from '../../types/poll'
 
 const GUEST_TOKEN_KEY = 'schedule-voter2.guest-token.v1'
 const GUEST_TOKEN_PATTERN = /^[a-f0-9]{64}$/
 
 let guestToken: string | undefined
 let pendingGuest: Promise<string> | undefined
+
+function rememberToken(token: string) {
+  guestToken = token
+  try { Taro.setStorageSync(GUEST_TOKEN_KEY, token) } catch { /* Keep the token in memory for this session. */ }
+}
 
 function extractMessage(payload: unknown, fallback: string): string {
   if (payload && typeof payload === 'object') {
@@ -47,7 +52,7 @@ async function restoreOrCreateGuest(): Promise<string> {
   if (response.statusCode !== 200 || payload?.status !== 'success' || typeof token !== 'string' || !GUEST_TOKEN_PATTERN.test(token)) {
     throw new Error('无法建立访客会话，请稍后重试')
   }
-  try { Taro.setStorageSync(GUEST_TOKEN_KEY, token) } catch { /* Keep the token in memory for this session. */ }
+  rememberToken(token)
   return token
 }
 
@@ -91,6 +96,18 @@ export function createRemoteRepository(): PollRepository & IdentityRepository {
   return {
     getProfile: () => request<LocalIdentity>('GET', '/api/profile'),
     rename: nickname => request<LocalIdentity>('POST', '/api/profile/rename', { nickname }),
+    async linkWechat(code, preference) {
+      const result = await request<WechatLoginResult & { token?: string }>('POST', '/api/profile/wechat', { code, preference })
+      if (result.status === 'conflict') return { status: 'conflict', conflictCount: result.conflictCount }
+      if (typeof result.token !== 'string' || !GUEST_TOKEN_PATTERN.test(result.token)) throw new Error('登录会话无效，请重试')
+      rememberToken(result.token)
+      return { status: 'linked', profile: result.profile }
+    },
+    async logoutWechat() {
+      const token = await getGuestToken()
+      await request<null>('POST', '/api/profile/logout', {})
+      forgetGuest(token)
+    },
     list: () => request<PollListItem[]>('GET', '/api/polls'),
     findByCode: code => request<PollListItem | null>('GET', '/api/polls/by-code/' + encodeURIComponent(code)),
     join: code => request<PollListItem | null>('POST', '/api/polls/join', { code }),

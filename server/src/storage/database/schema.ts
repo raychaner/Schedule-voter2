@@ -10,9 +10,16 @@ export const pollProfiles = pgTable("poll_profiles", {
 	id: varchar("id", { length: 64 }).primaryKey(),
 	nickname: varchar("nickname", { length: 20 }).notNull(),
 	guestTokenHash: varchar("guest_token_hash", { length: 64 }).unique(),
+	wechatOpenid: varchar("wechat_openid", { length: 128 }).unique(),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 });
+
+export const pollWechatSessions = pgTable("poll_wechat_sessions", {
+	tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),
+	profileId: varchar("profile_id", { length: 64 }).notNull().references(() => pollProfiles.id, { onDelete: 'cascade' }),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (table) => [index("poll_wechat_sessions_profile_idx").on(table.profileId)]).enableRLS();
 
 export const polls = pgTable("polls", {
 	id: varchar("id", { length: 36 }).primaryKey().default(sql`gen_random_uuid()`),

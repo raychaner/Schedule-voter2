@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto')
 const { createServer } = require('node:http')
 
 function startPostgrestFixture() {
-  const rows = { poll_profiles: [], polls: [], poll_members: [] }
+  const rows = { poll_profiles: [], polls: [], poll_members: [], poll_wechat_sessions: [] }
   const server = createServer(async (request, response) => {
     const { pathname, searchParams } = new URL(request.url, 'http://localhost')
     const table = pathname.split('/').at(-1)
@@ -38,6 +38,9 @@ function startPostgrestFixture() {
           }
         }
         if (!request.headers.prefer?.includes('return=representation')) return send(204)
+      } else if (request.method === 'DELETE') {
+        rows[table] = rows[table].filter(row => !result.includes(row))
+        return send(204)
       } else assert.equal(request.method, 'GET')
 
       if (searchParams.has('offset') || searchParams.has('limit')) {

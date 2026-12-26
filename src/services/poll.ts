@@ -12,7 +12,12 @@ const repository: PollRepository & IdentityRepository = dataMode === 'remote'
   : createLocalRepository(deviceStorage)
 
 export const polls: PollRepository = repository
-export const identity = { getProfile: repository.getProfile, rename: repository.rename }
+export const identity = {
+  getProfile: repository.getProfile,
+  rename: repository.rename,
+  linkWechat: repository.linkWechat,
+  logoutWechat: repository.logoutWechat,
+}
 
 export function isValidJoinCode(value: string): boolean {
   return /^\d{6}$/.test(value)

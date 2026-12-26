@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Header, Param, Post, UseGuards } from '@nestjs/common'
-import { CurrentGuest, GuestSessionGuard } from './guest-session.guard'
+import { CurrentGuest, CurrentSessionToken, GuestSessionGuard } from './guest-session.guard'
 import { PollsService } from './polls.service'
 import { CreatePollInput, EditPollInput, ProfileIdentity } from './polls.types'
 
@@ -11,6 +11,20 @@ export class ProfileController {
   @Header('Cache-Control', 'no-store')
   async createGuest() {
     return { status: 'success', data: await this.service.createGuest() }
+  }
+
+  @Post('wechat')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(GuestSessionGuard)
+  async linkWechat(@CurrentGuest() guest: ProfileIdentity, @CurrentSessionToken() token: string, @Body() body: { code?: unknown; preference?: unknown }) {
+    const data = await this.service.linkWechat(guest, token, body?.code, body?.preference)
+    return { status: 'success', data }
+  }
+
+  @Post('logout')
+  @UseGuards(GuestSessionGuard)
+  async logoutWechat(@CurrentGuest() guest: ProfileIdentity, @CurrentSessionToken() token: string) {
+    return { status: 'success', data: await this.service.logoutWechat(guest, token) }
   }
 
   @Get()

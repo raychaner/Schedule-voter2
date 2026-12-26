@@ -3,10 +3,14 @@ import { Request } from 'express'
 import { PollsService } from './polls.service'
 import { ProfileIdentity } from './polls.types'
 
-type GuestRequest = Request & { guest: ProfileIdentity }
+type GuestRequest = Request & { guest: ProfileIdentity; guestToken: string }
 
 export const CurrentGuest = createParamDecorator((_data: unknown, context: ExecutionContext) =>
   context.switchToHttp().getRequest<GuestRequest>().guest,
+)
+
+export const CurrentSessionToken = createParamDecorator((_data: unknown, context: ExecutionContext) =>
+  context.switchToHttp().getRequest<GuestRequest>().guestToken,
 )
 
 @Injectable()
@@ -16,9 +20,11 @@ export class GuestSessionGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<GuestRequest>()
     const token = /^Bearer ([a-f0-9]{64})$/i.exec(request.headers.authorization ?? '')?.[1]
-    const guest = token && await this.service.findGuest(token)
-    if (!guest) throw new UnauthorizedException('访客会话无效，请重新打开小程序')
+    if (!token) throw new UnauthorizedException('会话无效，请重新打开小程序')
+    const guest = await this.service.findGuest(token)
+    if (!guest) throw new UnauthorizedException('会话无效，请重新打开小程序')
     request.guest = guest
+    request.guestToken = token
     return true
   }
 }

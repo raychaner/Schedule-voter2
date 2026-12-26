@@ -25,6 +25,8 @@ test('remote API uses private guest sessions and counts only members with submit
       COZE_SUPABASE_URL: `http://127.0.0.1:${dbPort}`,
       COZE_SUPABASE_ANON_KEY: randomBytes(32).toString('hex'),
       COZE_SUPABASE_SERVICE_ROLE_KEY: randomBytes(32).toString('hex'),
+      WECHAT_APP_ID: '',
+      WECHAT_APP_SECRET: '',
     },
     stdio: 'ignore',
   })
@@ -32,7 +34,7 @@ test('remote API uses private guest sessions and counts only members with submit
 
   const base = `http://127.0.0.1:${apiPort}/api`
   let ready = false
-  for (let attempt = 0; attempt < 100 && !ready; attempt++) {
+  for (let attempt = 0; attempt < 300 && !ready && backend.exitCode === null; attempt++) {
     ready = await fetch(`${base}/health`).then(response => response.ok, () => false)
     if (!ready) await delay(50)
   }
@@ -62,6 +64,9 @@ test('remote API uses private guest sessions and counts only members with submit
   const guestRow = rows.poll_profiles.find(row => row.id === guestProfile.id)
   assert.equal(guestRow.guest_token_hash === createHash('sha256').update(guest).digest('hex'), true)
   assert.equal(JSON.stringify(rows).includes(guest), false)
+  await request('/profile/wechat', { token: guest, status: 400, body: { code: '' } })
+  await request('/profile/wechat', { token: guest, status: 503, body: { code: 'fixture-code' } })
+  assert.deepEqual(await request('/profile', { token: guest }), guestProfile)
 
   const date = '2030-02-11'
   const poll = await request('/polls', { token: owner, body: { title: '虚构验收活动', candidateDates: [date] } })
@@ -107,4 +112,12 @@ test('remote API uses private guest sessions and counts only members with submit
   const [remaining] = await request('/polls', { token: guest })
   assert.equal(remaining.id, poll.id)
   assert.equal(remaining.submittedCount, 1)
+
+  const wechatDeviceToken = randomBytes(32).toString('hex')
+  rows.poll_wechat_sessions.push({ token_hash: createHash('sha256').update(wechatDeviceToken).digest('hex'), profile_id: ownerProfile.id })
+  assert.deepEqual(await request('/profile', { token: wechatDeviceToken }), { ...ownerProfile, wechatLinked: true })
+  assert.deepEqual((await request('/polls', { token: wechatDeviceToken })).map(item => item.id), [poll.id])
+  await request('/profile/logout', { token: wechatDeviceToken, body: {} })
+  await request('/profile', { token: wechatDeviceToken, status: 401 })
+  assert.deepEqual((await request('/polls', { token: owner })).map(item => item.id), [poll.id])
 })

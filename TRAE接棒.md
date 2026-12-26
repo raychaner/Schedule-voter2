@@ -1,17 +1,19 @@
 # TRAE 接棒指南
 
-> T4 已通过平台验收，T5 初版已接入扣子平台。当前第一批更新已通过本地验证，待 TRAE 导入指定提交、迁移数据库并复验。
+> T4 已通过平台验收，T5 初版已接入扣子平台。游客会话、口令入表、微信分享和登录绑定两批改动统一交接。导入交接消息指定的第二批提交即可获得全部改动。
 
-## 第一批：游客会话与口令入表
+## 两批统一部署与验收
 
-1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。此批使用现有 Supabase 平台变量，无需新增环境变量。
+1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。保留现有 Supabase 服务端变量，并设置 `WECHAT_APP_ID`（与小程序 `project.config.json` 一致）和 `WECHAT_APP_SECRET`（对应小程序的 AppSecret）。使用扣子平台服务端环境变量，预览和正式环境分别配置。微信登录配置缺失时，其余游客流程仍可使用。
 2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
-3. 在扣子环境运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`。核对 `poll_profiles.guest_token_hash` 为可空且唯一的 `varchar(64)`，并确认 `(poll_id, member_id)` 唯一约束及三张业务表的 RLS 仍有效，三表没有 policy。`anon` 无业务访问权限，服务端 `service_role` 正常。
+3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。第一批若已部署，继续执行同样的两步。新旧前端与后端应一起切换。仅执行建表不会安装登录绑定事务。
 4. 在隔离的预览数据库用 `coze dev` 联调。确认 H5 代理与微信请求都能正常发送 `Authorization` 头且日志不记录凭据。新版前端首次调用 `POST /api/profile/guest`，后续请求使用同一会话。刷新后昵称与列表仍在。
 5. 用两个独立访客验收。A 创建并标注一个有空日期后提交；B 的首页起初无此表，详情也不可读。B 输入正确的六位口令后直达汇总，返回首页和刷新都能找到该表。重复入表仍只有一份成员记录。此时显示 **1 人已填写**。B 只存备注仍是 **1**；至少标注一个日期并提交后是 **2**；清空全部状态并保存后恢复为 **1**，表仍在 B 的列表。B 可看同表成员昵称和逐日标注，不能编辑活动。另在同一会话两个标签页验证旧草稿返回 409。
-6. 平台验收通过后按现有部署脚本发布同一提交。本批验收使用口令入口；微信分享卡片、一键登录及游客记录绑定安排在第二批。
+6. 用同一 AppID 的微信开发者工具和真机验证分享卡片。A 在汇总页点分享，B 打开卡片直达汇总并立即出现在 B 的列表。B 此时不增加分母，提交日期状态后才计入。测试重复打开、失效邀请、未登录打开及复制口令。H5 保留复制口令，普通统计表 ID 只对已有成员开放。[Taro 分享钩子文档](https://docs.taro.zone/docs/hooks#useshareappmessage)
+7. 用微信真机验证登录。A 先作为游客发起、加入并提交答卷，在「我的」选择「微信一键登录」，确认保留记录、昵称及编辑权限。用同一微信在另一设备登录后看到同一份列表；退出一台设备不影响另一台。另用已有微信记录和本机游客重复加入同一张表，确认只统计一次。同一日期出现不同状态或备注时，确认可取消或选择保留微信/游客记录，非冲突日期均保留。核对登录失败后游客流程仍可使用。
+8. 核对微信后台 HTTPS `request` 域名、备案和类目。隐私指引写明可选微信登录使用的账号标识、昵称、日期标注与备注的用途、存储期限及联系方式。平台复验通过后再用现有部署脚本发布同一提交。
 
-本地复验可运行 `pnpm test`、`pnpm build:server` 和 `node --test server/tests/guest-flow.test.cjs`。后一个测试使用真实 NestJS HTTP 入口和临时 PostgREST 测试替身，可离线验证权限和统计，平台迁移及数据库约束需在 TRAE 实测。
+本地复验可运行 `pnpm test`、`pnpm build:server` 和 `node --test server/tests/guest-flow.test.cjs`。API 测试使用真实 NestJS HTTP 入口和临时 PostgREST 测试替身。合并事务可在空测试数据库完成两步迁移后运行 `server/tests/wechat-link.test.sql`，测试数据随事务回滚。实际微信凭证交换与原生卡片需要平台和真机复验。
 
 ## 导入并验收 T4
 
@@ -51,7 +53,9 @@
 | 方法 | 路径 | 请求体（JSON） | 返回 `data` | 说明 |
 | --- | --- | --- | --- | --- |
 | POST | `/api/profile/guest` | 无 | `{ token }` | 建立访客会话，默认昵称「临时访客」；响应禁止缓存 |
-| GET | `/api/profile` | 无 | `{ id, nickname }` | 读取当前访客档案 |
+| GET | `/api/profile` | 无 | `{ id, nickname, wechatLinked? }` | 读取当前会话档案，微信会话返回 `wechatLinked: true` |
+| POST | `/api/profile/wechat` | `{ code, preference? }` | `{ status: 'linked', token, profile }` 或 `{ status: 'conflict', conflictCount }` | 仅从游客发起，服务端通过微信 `code2Session` 校验。冲突分支不修改任何记录；选择 `guest` 或 `wechat` 后用新 `wx.login` 凭证提交 |
+| POST | `/api/profile/logout` | 无 | `null` | 撤销本设备的微信会话，其他设备的会话继续有效 |
 | POST | `/api/profile/rename` | `{ nickname }` | `{ id, nickname }` | 校验 trim 后 1–20 字符；同步更新本人所有成员记录昵称 |
 | GET | `/api/polls` | 无 | `PollListItem[]` | 仅含本人发起或已加入的表，按 `createdAt` 降序，摘要按已提交成员计算 |
 | POST | `/api/polls` | `{ title, note?, candidateDates }` | `PollListItem` | 校验标题非空且长度 ≤32、备注 trim 后 ≤60 字、日期合法非空且为 `YYYY-MM-DD`；随机生成唯一 6 位 `code`，`is_demo=false`；自动成为成员但尚未提交答卷 |
@@ -64,6 +68,8 @@
 
 详情的 `members[].id` 是该表的公开成员行 ID。`answerVersion` 是本人答卷的版本字符串，`editVersion` 仅返回给发起人；远程仓库只透传版本，数据库按整数列做 CAS。`memberCount` 表示已加入人数，`submittedCount` 表示当前有至少一个日期状态的人数。推荐、各日分母和全员有空都以 `submittedCount` 为准。
 
+微信首次绑定保留当前档案。已有微信账号时，在同一数据库事务内重归属统计表与成员记录，撤销被绑定的游客令牌并签发本设备会话。已有微信昵称优先，账号昵称仍为默认值时保留游客自填昵称。微信 `openid` 与会话摘要只在服务端使用，`session_key` 不保存或下发。绑定成功后的档案包含 `wechatLinked: true`。若绑定已成功但网络未收到结果，再次用同一微信登录可找回记录。
+
 ### 前端切换与本地/云端隔离
 
 - 注入点：`src/services/poll.ts`。判断 `typeof TARO_APP_DATA_MODE !== 'undefined' && TARO_APP_DATA_MODE === 'remote'`：成立则 `createRemoteRepository()`（`src/services/remote/repository.ts`），否则 `createLocalRepository(deviceStorage)`（`src/services/local/repository.ts`）。
@@ -73,7 +79,7 @@
 
 ### 数据库、环境变量与上线核对
 
-- **表结构迁移**：修改 `server/src/storage/database/schema.ts` 后执行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`。业务三表（`polls`、`poll_members`、`poll_profiles`）保持 RLS 开启且无 policy，只经后端 `service_role` 访问；前端 bundle 中没有任何 Supabase URL 或 key。
-- **服务端环境变量**：由官方模板 `server/src/storage/database/supabase-client.ts` 的 `loadEnv()` 自动从平台环境（`coze_workload_identity`）加载 `COZE_SUPABASE_URL`、`COZE_SUPABASE_SERVICE_ROLE_KEY` 等，不要手工新建 `.env` 提交到仓库。将来接 `wx.login` 时，微信 `AppSecret` 同样只配在服务端环境变量。
+- **表结构与事务**：按本文件开头两步执行，确认业务四表保持 RLS 开启且无 policy，前端 bundle 无 Supabase URL、数据库凭据或微信 AppSecret。
+- **服务端环境变量**：由官方模板 `server/src/storage/database/supabase-client.ts` 的 `loadEnv()` 从平台环境（`coze_workload_identity`）加载 `COZE_SUPABASE_URL`、`COZE_SUPABASE_SERVICE_ROLE_KEY` 等。`WECHAT_APP_ID` 与 `WECHAT_APP_SECRET` 也配置在服务端。微信接口见 [小程序登录](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html) 与 [code2Session](https://developers.weixin.qq.com/miniprogram/dev/server/API/user-login/api_code2session.html)。
 - **微信构建与部署**：部署配置 `.coze` 的 `[deploy]` 走 `deploy_build.sh`（执行 `pnpm build`：含 H5、weapp、tt 与 `server` 构建）和 `deploy_run.sh`（启动 `server/dist/main.js`，监听 `5000`）。`pnpm build:weapp` 打小程序包时，平台通过 `PROJECT_DOMAIN` 或 `COZE_PROJECT_DOMAIN_DEFAULT` 注入后端 API 域名；若本地自行打包用于真机，需显式设置 `PROJECT_DOMAIN=https://<后端域名>`。
-- **提审前清单（T6）**：① 微信后台配置 `request` 合法域名为后端 HTTPS 域名；② MP 后台《小程序用户隐私保护指引》声明昵称/日程备注收集用途、存储期限与联系方式（页面内已加可见范围提示）；③ 处理「我的」页「本地登录演示」字样（接入真实 `wx.login` 或调整功能入口，避免 3.3.1 测试版驳回）；④ 按实际 AppID `wxaac13a36f4640254` 核对类目、备案；⑤ 如需会话卡片分享给好友，评估是否接入原生 `onShareAppMessage`（当前为复制 6 位编号引导口令加入）。
+- **提审前核对**：在实际 AppID 下按本文件验收步骤核对核心游客流程、真实微信登录、原生分享、隐私指引生效、后端合法域名、类目与备案。

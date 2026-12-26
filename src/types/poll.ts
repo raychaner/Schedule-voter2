@@ -76,8 +76,14 @@ export interface PollRepository {
   edit(id: string, input: EditPollInput, expectedVersion: string | undefined): Promise<PollDetail>
 }
 
-export interface LocalIdentity { id: string; nickname: string }
+export interface LocalIdentity { id: string; nickname: string; wechatLinked?: boolean }
+export type WechatMergePreference = 'guest' | 'wechat'
+export type WechatLoginResult =
+  | { status: 'linked'; profile: LocalIdentity }
+  | { status: 'conflict'; conflictCount: number }
 export interface IdentityRepository {
   getProfile(): Promise<LocalIdentity>
   rename(nickname: string): Promise<LocalIdentity>
+  linkWechat?(code: string, preference?: WechatMergePreference): Promise<WechatLoginResult>
+  logoutWechat?(): Promise<void>
 }

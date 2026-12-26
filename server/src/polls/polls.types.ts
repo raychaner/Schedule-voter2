@@ -8,6 +8,7 @@ export const DATE_NOTE_LIMIT = 60
 export interface ProfileIdentity {
   id: string
   nickname: string
+  wechatLinked?: boolean
 }
 
 export interface PollMember {

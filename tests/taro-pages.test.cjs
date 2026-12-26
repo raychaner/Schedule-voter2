@@ -40,7 +40,7 @@ const originalLoad = Module._load
 Module._load = function (id, ...args) {
   if (id === 'react') return reactHooks
   if (id === '@tarojs/components') return { View: 'View', Text: 'Text', Image: 'Image', Button: 'Button', Input: 'Input', ScrollView: 'ScrollView', Textarea: 'Textarea' }
-  if (id === '@tarojs/taro') return { __esModule: true, default: taro, useDidShow(fn) { active.onShow = fn }, useLoad(fn) { active.onLoad = fn } }
+  if (id === '@tarojs/taro') return { __esModule: true, default: taro, useDidShow(fn) { active.onShow = fn }, useLoad(fn) { active.onLoad = fn }, useShareAppMessage(fn) { active.onShare = fn } }
   if (id === 'react/jsx-runtime') {
     const element = (type, props, key) => ({ type, props, key })
     return { jsx: element, jsxs: element }

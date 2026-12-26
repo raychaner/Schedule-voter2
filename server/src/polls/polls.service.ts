@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'crypto'
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../storage/database/supabase-client'
+import { exchangeWechatCode } from './wechat-login'
 import {
   CreatePollInput,
   DateAnswers,
@@ -86,8 +87,40 @@ export class PollsService {
   }
 
   async findGuest(token: string): Promise<ProfileIdentity | null> {
-    return this.run(this.client().from('poll_profiles').select('id, nickname')
-      .eq('guest_token_hash', guestTokenHash(token)).maybeSingle())
+    const client = this.client()
+    const hash = guestTokenHash(token)
+    const guest = await this.run(client.from('poll_profiles').select('id, nickname').eq('guest_token_hash', hash).maybeSingle())
+    if (guest) return guest
+    const session = await this.run(client.from('poll_wechat_sessions').select('profile_id').eq('token_hash', hash).maybeSingle())
+    if (!session) return null
+    const profile = await this.run(client.from('poll_profiles').select('id, nickname').eq('id', session.profile_id).maybeSingle())
+    return profile && { ...profile, wechatLinked: true }
+  }
+
+  async linkWechat(identity: ProfileIdentity, guestToken: string, code: unknown, preference: unknown) {
+    if (identity.wechatLinked) throw new BadRequestException('当前设备已登录微信')
+    if (preference !== undefined && preference !== 'guest' && preference !== 'wechat') {
+      throw new BadRequestException('请选择如何保留冲突的标注')
+    }
+    const openid = await exchangeWechatCode(code)
+    const token = randomBytes(32).toString('hex')
+    const result = await this.run(this.client().rpc('link_poll_wechat', {
+      p_guest_id: identity.id,
+      p_guest_hash: guestTokenHash(guestToken),
+      p_openid: openid,
+      p_token_hash: guestTokenHash(token),
+      p_preference: preference ?? null,
+    }))
+    if (result?.status === 'expired') throw new UnauthorizedException('游客会话已失效，请重试')
+    if (result?.status === 'conflict') return { status: 'conflict' as const, conflictCount: result.conflictCount }
+    if (result?.status !== 'linked') throw new Error('微信登录未完成')
+    return { status: 'linked' as const, token, profile: result.profile as ProfileIdentity }
+  }
+
+  async logoutWechat(identity: ProfileIdentity, token: string): Promise<null> {
+    await this.run(this.client().from('poll_wechat_sessions').delete()
+      .eq('profile_id', identity.id).eq('token_hash', guestTokenHash(token)))
+    return null
   }
 
   async renameProfile(profileId: string, rawNickname: unknown): Promise<ProfileIdentity> {

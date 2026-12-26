@@ -30,6 +30,11 @@ export default function HomePage() {
   const [joining, setJoining] = useState(false)
   const joinLock = useRef(false)
   const [demoSignedIn, setDemoSignedIn] = useState(false)
+  const [wechatSignedIn, setWechatSignedIn] = useState(false)
+  const [changingSession, setChangingSession] = useState(false)
+  const sessionLock = useRef(false)
+  const canLogin = dataMode === "remote" && Taro.getEnv() === Taro.ENV_TYPE.WEAPP
+  const signedIn = wechatSignedIn || demoSignedIn
   const [nicknameOpen, setNicknameOpen] = useState(false)
   const [nicknameDraft, setNicknameDraft] = useState("")
   const [nicknameError, setNicknameError] = useState("")
@@ -47,6 +52,7 @@ export default function HomePage() {
       const all = await polls.list()
       if (request !== listRequest.current) return
       setItems(all)
+      setWechatSignedIn(profile.wechatLinked === true)
       if (!renameLock.current) setNickname(profile.nickname)
     } catch {
       if (request === listRequest.current) { setItems([]); setLoadError(true) }
@@ -74,10 +80,44 @@ export default function HomePage() {
     finally { joinLock.current = false; setJoining(false) }
   }
   async function previewLogin() {
-    const result = await Taro.showModal({ title: "本地登录演示", content: "真实微信账号关联尚未接入。是否仅预览登录后的界面？不会获取微信账号或个人信息。", confirmText: "预览" })
+    const result = await Taro.showModal({ title: "本地登录演示", content: "当前是本地模拟模式，可以预览登录后的界面。", confirmText: "预览" })
     if (result.confirm) setDemoSignedIn(true)
   }
-  function editNickname() { setNicknameDraft(nickname); setNicknameError(""); setNicknameOpen(true) }
+  async function loginWechat() {
+    if (!canLogin || !identity.linkWechat || sessionLock.current || renameLock.current) return
+    const link = identity.linkWechat
+    sessionLock.current = true; setChangingSession(true)
+    try {
+      let result = await link((await Taro.login()).code)
+      if (result.status === "conflict") {
+        const choice = await Taro.showActionSheet({
+          itemList: ["冲突日期保留微信记录", "冲突日期保留游客记录"],
+          alertText: `${result.conflictCount} 张表有冲突的标注或备注，其他记录会合并`,
+        }).catch(() => null)
+        if (!choice || (choice.tapIndex !== 0 && choice.tapIndex !== 1)) return
+        result = await link((await Taro.login()).code, choice.tapIndex === 0 ? "wechat" : "guest")
+      }
+      if (result.status !== "linked") throw new Error("微信登录未完成，请重试")
+      setWechatSignedIn(true); setNickname(result.profile.nickname)
+      await reloadPolls()
+    } catch (error) {
+      void Taro.showToast({ title: error instanceof Error ? error.message : "微信登录失败，请重试", icon: "none" })
+    } finally { sessionLock.current = false; setChangingSession(false) }
+  }
+  async function logoutWechat() {
+    if (!identity.logoutWechat || sessionLock.current || renameLock.current) return
+    sessionLock.current = true; setChangingSession(true)
+    try {
+      await identity.logoutWechat()
+      setWechatSignedIn(false); setNickname("临时访客"); setItems([])
+      await reloadPolls()
+    } catch { void Taro.showToast({ title: "退出失败，请重试", icon: "none" }) }
+    finally { sessionLock.current = false; setChangingSession(false) }
+  }
+  function editNickname() {
+    if (sessionLock.current) return
+    setNicknameDraft(nickname); setNicknameError(""); setNicknameOpen(true)
+  }
   async function saveNickname() {
     if (renameLock.current) return
     const name = nicknameDraft.trim()
@@ -109,10 +149,10 @@ export default function HomePage() {
       </View>
     </View> : <View className="main">
       <View className="sheet profile-sheet">
-        <View className="identity"><View className={"avatar " + (demoSignedIn ? "avatar-signed" : "")}><Image className="avatar-icon" src={demoSignedIn ? personTeal : personMuted} mode="aspectFit" /></View>
-          <View className="identity-text"><View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{demoSignedIn ? "演示登录" : "游客模式"}</Text></View><Text className="hero-copy">{demoSignedIn ? "仅预览登录状态，未绑定真实微信账号" : "未绑定微信账号，不影响发起、加入与标注"}</Text></View>
+        <View className="identity"><View className={"avatar " + (signedIn ? "avatar-signed" : "")}><Image className="avatar-icon" src={signedIn ? personTeal : personMuted} mode="aspectFit" /></View>
+          <View className="identity-text"><View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : demoSignedIn ? "演示登录" : "游客模式"}</Text></View><Text className="hero-copy">{wechatSignedIn ? "在其他设备登录同一微信可找回记录" : demoSignedIn ? "正在预览本地登录状态" : "游客也可发起、加入与标注"}</Text></View>
         </View>
-        {!demoSignedIn && <View className="profile-login"><ScheduleButton className="primary-button" onClick={() => { void previewLogin() }}><Image className="icon" src={chat} mode="aspectFit" />微信授权登录</ScheduleButton><Text className="login-hint">{dataMode === "remote" ? "游客答卷保存在云端数据库，不登录也可发起、加入与标注" : "游客记录保存在本机，不登录也可发起、加入与标注"}</Text></View>}
+        {!signedIn && (canLogin || dataMode === "local-demo") && <View className="profile-login"><ScheduleButton className="primary-button" disabled={changingSession} onClick={() => { void (canLogin ? loginWechat() : previewLogin()) }}><Image className="icon" src={chat} mode="aspectFit" />{changingSession ? "登录中…" : canLogin ? "微信一键登录" : "预览登录界面"}</ScheduleButton><Text className="login-hint">{canLogin ? "登录后会关联此设备的游客记录，昵称仍可自行修改" : "游客记录保存在本机，不登录也可发起、加入与标注"}</Text></View>}
         <View className="profile-stats"><View className="stat"><Text className="stat-value mono teal">{stats.created}</Text><Text>我发起的</Text></View><View className="stat"><Text className="stat-value mono">{stats.joined}</Text><Text>我参与的</Text></View></View>
       </View>
       <View className="actions-sheet">
@@ -120,6 +160,7 @@ export default function HomePage() {
         <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={() => { void Taro.showModal({ title: "哪天有空统计表", content: dataMode === "remote" ? "v1.0 · 轻量日程投票\n当前记录保存在云端数据库，凭 6 位编号邀请好友一起标注。同一统计表的成员可互相查看昵称与逐日标注，请避免填写敏感个人信息。" : "v1.0 · 轻量日程投票\n当前记录仅存于本机，清除小程序缓存可能导致历史记录丢失。尚未连接真实数据库。", showCancel: false }) }}><Image className="icon" src={info} mode="aspectFit" /><Text className="row-name">关于哪天有空统计表</Text><Text className="row-value mono">v1.0</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
       </View>
       {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); void Taro.showToast({ title: "已退出演示", icon: "none" }) }}>退出登录</ScheduleButton>}
+      {wechatSignedIn && <ScheduleButton className="secondary-button logout" disabled={changingSession} onClick={() => { void logoutWechat() }}>退出微信登录</ScheduleButton>}
     </View>}
     <View className="tab-bar">
       <View aria-role="button" className={"tab " + (tab === "polls" ? "active" : "")} onClick={() => setTab("polls")}><Image className="tab-icon" src={tab === "polls" ? calendarTeal : calendarMuted} mode="aspectFit" /><Text>统计表</Text></View>
