@@ -228,6 +228,28 @@ test('Taro create validates required fields, retains draft on failure and retrie
   assert.equal(poll.note, '测试备注')
 })
 
+test('Taro renders member names and avatars in both daily details and the date popover', async () => {
+  const id = 'demo-284910'
+  const day = '2027-01-01'
+  const h = mount(Results)
+  h.onLoad({ id }); await tick()
+
+  function assertPeople(section) {
+    const details = walk(section, node => node.type?.name === 'DetailRows')
+    assert.ok(details)
+    const tree = details.type(details.props)
+    const row = walk(tree, node => node.props.className === 'detail-row')
+    const person = row.props.children[1].find(node => node.props.children[1].props.children[0] === '林晓')
+    assert.equal(person.props.className, 'detail-person')
+    assert.equal(person.props.children[0].type.name, 'ProfileAvatar')
+    assert.equal(person.props.children[1].props.className, 'person-name')
+  }
+
+  assertPeople(walk(h.render(), node => node.props.id === 'detail-' + day))
+  walk(h.tree, node => node.props.id === 'date-' + day).props.onClick({ stopPropagation() {} })
+  assertPeople(find(h, 'date-popover-card'))
+})
+
 test('Taro results preserves independent drafts, long press cannot rotate status, note-only date stays unanswered, failed save retains draft', async () => {
   const created = await polls.create({ title: '备注测试', note: '活动整体备注', candidateDates: ['2026-12-31', '2027-01-01'] })
   const h = mount(Results)

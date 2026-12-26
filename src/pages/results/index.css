@@ -94,11 +94,11 @@
 .schedule-page.results-page .date-label { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .schedule-page.results-page .date-tag { font-size: 23px; background: var(--surface-low); color: var(--muted); border-radius: 999px; padding: 3px 13px; }
 .schedule-page.results-page .detail-rows { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(188,201,198,.4); }
-.schedule-page.results-page .detail-row { display: flex; align-items: flex-start; gap: 15px; }
+.schedule-page.results-page .detail-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 12px; }
 .schedule-page.results-page .row-badge { flex-shrink: 0; display: flex; align-items: center; gap: 6px; border-radius: 999px; font-size: 23px; padding: 3px 12px; line-height: 1.5; }
-.schedule-page.results-page .names { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; font-size: 27px; line-height: 1.5; color: var(--muted); word-break: break-word; }
-.schedule-page.results-page .detail-person { display: flex; align-items: flex-start; gap: 6px; min-width: 0; max-width: 100%; }
-.schedule-page.results-page .detail-person .profile-avatar { margin-top: 3px; }
+.schedule-page.results-page .detail-person { display: flex; align-items: flex-start; gap: 6px; max-width: 100%; }
+.schedule-page.results-page .detail-person .profile-avatar { margin-top: 4px; }
+.schedule-page.results-page .person-name { min-width: 0; font-size: 27px; line-height: 1.5; color: var(--muted); word-break: break-word; }
 .schedule-page.results-page .empty-details { padding: 35px 10px; text-align: center; color: var(--muted); }
 /* The popup is positioned against its calendar row in the page scroll container. */
 .schedule-page.results-page .date-grid { position: relative; }
@@ -107,7 +107,7 @@
 .schedule-page.results-page .date-popover-below { top: calc(100% + 8px); }
 .schedule-page.results-page .popover-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .schedule-page.results-page .popover-summary { display: inline-block; border-radius: 999px; padding: 3px 13px; margin: 4px 0 12px; font-size: 23px; }
-.schedule-page.results-page .date-popover-card .names { font-size: 25px; }
+.schedule-page.results-page .date-popover-card .person-name { font-size: 25px; }
 .schedule-page.results-page .note-popover-layer { position: fixed; inset: 0; z-index: 45; display: flex; justify-content: center; align-items: center; padding: 30px; }
 .schedule-page.results-page .note-popover-backdrop { position: absolute; inset: 0; background: rgba(23,49,45,.12); }
 .schedule-page.results-page .note-popover-card { position: relative; width: 100%; max-width: 620px; box-sizing: border-box; border-radius: 26px; padding: 26px; background: white; border: 1px solid var(--outline); box-shadow: 0 8px 32px rgba(23,49,45,.22); display: flex; flex-direction: column; gap: 16px; }

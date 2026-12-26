@@ -29,10 +29,10 @@ const toast = (title: string) => { void Taro.showToast({ title, icon: "none" }).
 function DetailRows({ date, pollId }: { date: DateSummary; pollId: string }) {
   return <View className="detail-rows">{date.rows.length === 0 ? <View className="body-copy">暂无标注</View> : date.rows.map(row => <View className="detail-row" key={row.status}>
     <View className={"row-badge status-" + row.status}><View className={"tiny-dot dot-" + row.status} />{row.label}({row.count})</View>
-    <View className="names">{row.people.map(person => <View className="detail-person" key={person.id}>
+    {row.people.map(person => <View className="detail-person" key={person.id}>
       <ProfileAvatar name={person.name} size={32} path={memberAvatarPath(pollId, person.id, person.avatarRevision)} />
-      <Text>{person.name}{person.note ? `（${person.note}）` : ""}</Text>
-    </View>)}</View>
+      <Text className="person-name">{person.name}{person.note ? `（${person.note}）` : ""}</Text>
+    </View>)}
   </View>)}</View>
 }
 function DateLabel({ date }: { date: DateSummary }) {
