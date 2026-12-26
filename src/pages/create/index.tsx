@@ -48,7 +48,7 @@ export default function CreatePage() {
   useEffect(() => {
     if (Taro.getEnv() !== Taro.ENV_TYPE.WEAPP) return
     if (dirty && typeof Taro.enableAlertBeforeUnload === "function") {
-      try { Taro.enableAlertBeforeUnload({ message: "当前主题或候选日期尚未保存，确定返回？" }) } catch { /* unsupported older runtime */ }
+      try { void Promise.resolve(Taro.enableAlertBeforeUnload({ message: "当前主题或候选日期尚未保存，确定返回？" })).catch(() => {}) } catch { /* unsupported older runtime */ }
     } else { void disableNativeAlert() }
   }, [dirty])
   function changeMonth(delta: number) { setMonth(prev => shiftMonth(prev.year, prev.month, delta)) }
@@ -62,7 +62,11 @@ export default function CreatePage() {
     const feedback = action === "clear" ? "已清空" + month + "月所选日期" : (shortcuts[action] ? "已取消" : "已选中") + month + "月" + label
     void Taro.showToast({ title: feedback, icon: "none" })
   }
-  async function goHome() { await disableNativeAlert(); await backToHome() }
+  async function goHome() {
+    await disableNativeAlert()
+    try { await backToHome() }
+    catch { void Taro.showToast({ title: "返回失败，请重试", icon: "none" }) }
+  }
   function requestBack() {
     if (saveLock.current) return
     if (dirty) setLeaveModalOpen(true)

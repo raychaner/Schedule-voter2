@@ -26,9 +26,20 @@ export function navigationMetrics(): NavigationMetrics {
 }
 
 export async function backToHome() {
-  try {
-    await Taro.navigateBack()
-  } catch {
-    await Taro.reLaunch({ url: '/pages/home/index' })
+  const home = 'pages/home/index'
+  // After a hash deep link or reLaunch, the H5 page stack and browser
+  // history can disagree. The custom back button always targets home.
+  if (Taro.getEnv() === Taro.ENV_TYPE.WEB) {
+    await Taro.reLaunch({ url: '/' + home })
+    return
   }
+  const pages = Taro.getCurrentPages()
+  const homeIndex = pages.slice(0, -1).map(page => page.route?.replace(/^\//, '')).lastIndexOf(home)
+  if (homeIndex >= 0) {
+    try {
+      await Taro.navigateBack({ delta: pages.length - 1 - homeIndex })
+      return
+    } catch { /* Reopen home if the previous page is no longer available. */ }
+  }
+  await Taro.reLaunch({ url: '/' + home })
 }

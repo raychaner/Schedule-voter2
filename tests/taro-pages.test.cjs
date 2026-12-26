@@ -30,8 +30,9 @@ const taro = {
   showToast: async o => { notices.push(o.title) },
   navigateTo: async o => { routes.push(o.url); if (failNavigate) throw Error("navigation failed") },
   redirectTo: async o => { routes.push(o.url); if (failRedirect) throw Error('navigation failed') },
-  navigateBack: async () => {},
-  reLaunch: async () => {},
+  getCurrentPages: () => [],
+  navigateBack: async o => { routes.push(o.delta) },
+  reLaunch: async o => { routes.push(o.url) },
   showModal: async () => ({ confirm: true }),
   getWindowInfo: () => ({ windowWidth: 375, windowHeight: 800 }),
 }
@@ -79,6 +80,13 @@ function find(h, cls) {
 function click(h, cls) { return find(h, cls).props.onClick() }
 function input(h, cls, value) { find(h, cls).props.onInput({ detail: { value } }) }
 function tick() { return new Promise(resolve => setImmediate(resolve)) }
+
+async function saveCurrent(repo, id, answers, notes) {
+  return repo.saveAnswers(id, answers, notes, (await repo.getDetail(id))?.answerVersion)
+}
+async function editCurrent(repo, id, input) {
+  return repo.edit(id, input, (await repo.getDetail(id))?.editVersion)
+}
 
 test('Taro home loads demo records, validates join code and persists nickname', async () => {
   const h = mount(Home)
@@ -183,13 +191,13 @@ test('Taro results preserves independent drafts, long press cannot rotate status
   date('2026-12-31').props.onTouchStart(); date('2026-12-31').props.onClick({})
   assert.match(date('2026-12-31').props.className, /status-tentative/)
   walk(h.render(), n => n.type?.name === 'ScheduleHeader').props.onBack()
-  click(h, 'discard-button')
+  click(h, 'discard-button'); await tick()
   assert.match(date('2026-12-31').props.className, /status-free/)
 })
 
 test('Taro results owner editor locks existing dates, adds candidate and leaves original answers intact', async () => {
   const created = await polls.create({ title: '旧主题', note: '旧活动备注', candidateDates: ['2026-12-31'] })
-  await polls.saveAnswers(created.id, { '2026-12-31': 'free' }, {'2026-12-31': '个人备注'})
+  await saveCurrent(polls, created.id, { '2026-12-31': 'free' }, {'2026-12-31': '个人备注'})
   const h = mount(Results); h.onLoad({ id: created.id }); await tick()
   click(h, 'edit-action')
   const title = walk(h.render(), n => n.props.className === 'form-input' && n.props.maxlength === 32)
@@ -339,34 +347,34 @@ test('one answer per identity, append-only editor and cross-month rendering', as
   const current = await polls.create({ title: '新活动', note: '', candidateDates: ['2026-12-31', '2027-01-02'] })
   const initial = await polls.getDetail(current.id)
   assert.equal(initial.submittedCount, 0)
-  const saved = await polls.saveAnswers(current.id, { '2026-12-31': 'free' })
+  const saved = await saveCurrent(polls, current.id, { '2026-12-31': 'free' })
   assert.equal(saved.submittedCount, 1)
   assert.equal(saved.allFreeDays, 1)
   assert.equal(summarizeDates(saved)[1].status, 'unanswered')
-  await polls.saveAnswers(current.id, { '2026-12-31': 'free' })
+  await saveCurrent(polls, current.id, { '2026-12-31': 'free' })
   assert.equal((await polls.getDetail(current.id)).members.length, 1)
-  await assert.rejects(polls.saveAnswers(current.id, { '2027-12-31': 'free' }))
-  await assert.rejects(polls.edit('demo-284910', { title: '不能改', note: '', addedDates: [] }), /发起人/)
-  const edited = await polls.edit(current.id, { title: '修改主题', note: '备注', addedDates: ['2027-01-02', '2027-02-03', '2027-04-05'] })
+  await assert.rejects(saveCurrent(polls, current.id, { '2027-12-31': 'free' }))
+  await assert.rejects(editCurrent(polls, 'demo-284910', { title: '不能改', note: '', addedDates: [] }), /发起人/)
+  const edited = await editCurrent(polls, current.id, { title: '修改主题', note: '备注', addedDates: ['2027-01-02', '2027-02-03', '2027-04-05'] })
   assert.equal(edited.title, '修改主题')
   assert.deepEqual(edited.candidateDates, ['2026-12-31', '2027-01-02', '2027-02-03', '2027-04-05'])
   assert.deepEqual(ownAnswers(edited), { '2026-12-31': 'free' })
   assert.equal(resultMonths(edited, summarizeDates(edited), 'vote', ownAnswers(edited)).length, 4)
   assert.equal((await polls.findByCode(current.code)).title, '修改主题')
-  const cleared = await polls.saveAnswers(current.id, {})
+  const cleared = await saveCurrent(polls, current.id, {})
   assert.equal(cleared.submittedCount, 0)
   assert.equal(cleared.allFreeDays, 0)
 })
 
 test('date notes are optional, validated, and do not count as availability answers', async () => {
   const current = await polls.create({ title: '备注规则', note: '活动备注', candidateDates: ['2027-01-01', '2027-01-02'] })
-  const saved = await polls.saveAnswers(current.id, {}, { '2027-01-01': '稍后确认' })
+  const saved = await saveCurrent(polls, current.id, {}, { '2027-01-01': '稍后确认' })
   assert.equal(saved.submittedCount, 0)
   assert.equal(saved.allFreeDays, 0)
   assert.deepEqual(ownNotes(saved), { '2027-01-01': '稍后确认' })
-  await assert.rejects(polls.saveAnswers(current.id, {}, { '2027-01-03': '无效日期' }))
-  await assert.rejects(polls.saveAnswers(current.id, {}, { '2027-01-01': '长'.repeat(61) }))
-  const answered = await polls.saveAnswers(current.id, { '2027-01-02': 'free' }, ownNotes(saved))
+  await assert.rejects(saveCurrent(polls, current.id, {}, { '2027-01-03': '无效日期' }))
+  await assert.rejects(saveCurrent(polls, current.id, {}, { '2027-01-01': '长'.repeat(61) }))
+  const answered = await saveCurrent(polls, current.id, { '2027-01-02': 'free' }, ownNotes(saved))
   assert.equal(answered.submittedCount, 1)
   assert.equal(summarizeDates(answered)[0].status, 'unanswered')
   assert.match(summarizeDates(answered)[0].rows[0].names, /稍后确认/)
@@ -484,4 +492,59 @@ test('Taro project has three configured routes, local-only index policy, origina
   assert.doesNotMatch(calendar, /<Button\b/)
   assert.match(calendar, /<View key=\{cell.key\}/)
   assert.equal(fs.existsSync(path.join(root,'miniprogram')),false)
+})
+
+test('results ignores an older detail response and preserves a draft during refresh', async () => {
+  const first = await polls.create({ title: '过期活动', note: '', candidateDates: ['2027-01-01'] })
+  const second = await polls.create({ title: '当前活动', note: '', candidateDates: ['2027-01-01'] })
+  const getDetail = polls.getDetail
+  const oldData = await getDetail(first.id)
+  let finishOld
+  polls.getDetail = id => id === first.id ? new Promise(resolve => { finishOld = () => resolve(oldData) }) : getDetail(id)
+  try {
+    const h = mount(Results)
+    h.onLoad({ id: first.id })
+    h.onLoad({ id: second.id }); await tick()
+    finishOld(); await tick()
+    assert.equal(find(h, 'poll-title').props.children, '当前活动')
+    click(h, 'vote-main')
+    const target = walk(h.render(), n => n.props.id === 'date-2027-01-01')
+    target.props.onClick({})
+    h.onShow(); await tick()
+    assert.match(walk(h.render(), n => n.props.id === 'date-2027-01-01').props.className, /status-free/)
+    assert.equal((await getDetail(second.id)).submittedCount, 0)
+  } finally { polls.getDetail = getDetail }
+})
+
+test('home ignores an older list response after a newer refresh', async () => {
+  const list = polls.list
+  let finishOld
+  polls.list = () => new Promise(resolve => { finishOld = resolve })
+  try {
+    const h = mount(Home)
+    h.onShow(); await tick()
+    polls.list = list
+    h.onShow(); await tick()
+    finishOld([]); await tick()
+    assert.ok(walk(h.render(), n => n.type?.name === 'PollCard' && n.props.poll.code === '284910'))
+  } finally { polls.list = list }
+})
+
+test('shared back navigation pops to an existing home and relaunches a direct route', async () => {
+  const { backToHome } = require('../src/services/platform/navigation.ts')
+  const getCurrentPages = taro.getCurrentPages
+  const getEnv = taro.getEnv
+  try {
+    taro.getEnv = () => "WEAPP"
+    taro.getCurrentPages = () => [{ route: '/pages/home/index' }, { route: 'pages/create/index' }, { route: 'pages/results/index' }]
+    await backToHome()
+    assert.equal(routes.at(-1), 2)
+    taro.getCurrentPages = () => [{ route: 'pages/results/index' }]
+    await backToHome()
+    assert.equal(routes.at(-1), '/pages/home/index')
+    taro.getEnv = () => 'WEB'
+    taro.getCurrentPages = () => [{ route: 'pages/home/index' }, { route: 'pages/results/index' }]
+    await backToHome()
+    assert.equal(routes.at(-1), '/pages/home/index')
+  } finally { taro.getCurrentPages = getCurrentPages; taro.getEnv = getEnv }
 })

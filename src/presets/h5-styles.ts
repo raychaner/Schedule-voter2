@@ -66,10 +66,15 @@ body.h5-navbar-visible .sheet-content:not([data-side="bottom"]) {
 
 /*
  * H5 端 rem 适配：与小程序 rpx 缩放一致
- * 375px 屏幕：1rem = 16px，小程序 32rpx = 16px
+ * Taro H5 将 40 个设计像素编译为 1rem。375px 视口下应为 20px。
  */
 html {
-    font-size: 4vw !important;
+    font-size: 5.333333333vw !important;
+}
+
+.results-page .date-cell {
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
 }
 
 /* H5 端组件默认样式修复 */
@@ -126,7 +131,7 @@ const PC_WIDESCREEN_STYLES = `
 /* PC 宽屏适配 - 基础布局 */
 @media (min-width: 769px) {
   html {
-    font-size: 15px !important;
+    font-size: 20px !important;
   }
 
   body {

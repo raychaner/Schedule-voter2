@@ -135,3 +135,7 @@
 .schedule-page.results-page .footer-share, .schedule-page.results-page .footer-primary { padding: 12px 8px !important; }
 .schedule-page.results-page .edit-scroll { height: 66vh; }
 .schedule-page.results-page .date-cell { -webkit-user-select: none; user-select: none; }
+.schedule-page.results-page .bottom-vote { flex-wrap: wrap; }
+.schedule-page.results-page.vote-conflict { padding-bottom: calc(230px + env(safe-area-inset-bottom)); }
+.schedule-page.results-page .save-conflict { flex: 0 0 100%; color: var(--tentative-ink); font-size: 24px; }
+.schedule-page.results-page .edit-conflict { color: var(--tentative-ink); }

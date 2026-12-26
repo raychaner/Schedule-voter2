@@ -2,14 +2,14 @@
 
 ## 导入及预览
 
-- GitHub 使用 `raychaner/Schedule-voter2` 的 `main`，Taro 迁移代码由用户自行提交推送，2026-12-26 再次通过直接查询远端核实 main 为 `14ea04a`（Rebuild with Taro），可直接导入或拉取。本次文档复核基于该提交，导入时以远端 main 最新版本为准。旧的原生实现仅存在 Git 历史（基线提交 `65f28db`），旧源码清理复查通过；设计参考和 TRAE 模板仍保留，不再维护原生工程。dist/ 下的 WXML/WXSS 是 Taro 编译结果而非旧源码，构建产物不提交。
-- 项目基于 TRAE 实际导出的 Taro 模板（.coze，0.1.9），Node.js 24、pnpm 9.0.0、Taro 4.1.9、React 18、TypeScript、Vite。保留平台脚本，不重新初始化工程。
-- 在 TRAE 中使用平台正常依赖安装与预览流程。若需要 CLI：`pnpm install --frozen-lockfile`，`pnpm dev`（H5 5000，服务端 3000，/api 代理）。`pnpm test`、`pnpm validate`、`pnpm build:web`、`pnpm build:weapp`、`pnpm build:server`。H5 与微信输出分别为 dist-web/、dist/；生成物不进 Git。
-- 本地 Node 22 的沙箱安装存在链接权限限制，已使用落盘依赖的直接 CLI 验证编译；TRAE Node 24 的干净安装与真实在线预览尚待验证。
+- 审查基线为 GitHub `raychaner/Schedule-voter2` 的 `main@443ef73`。T4 修复在当前本地工作树，导入时请核对是否包含修复。此前用户自行同步过 Taro 迁移提交 `14ea04a`，原生基线为 Git 历史 `65f28db`。
+- 继续使用 TRAE 的 Taro 0.1.9 模板、Node 24、pnpm 9.0.0、Taro 4.1.9、React 18、TypeScript、Vite。安装用 `pnpm install --frozen-lockfile`，预览用 `pnpm dev`。默认 H5 为 5000、NestJS 为 3000，`/api` 通过代理转发。
+- 标准构建入口为 `pnpm build:web`、`pnpm build:weapp`、`pnpm build:tt`、`pnpm build:pack`、`pnpm build:server`、`pnpm build`。对应生成目录为 `dist-web/`、`dist/`、`dist-tt/`、`server/dist/`，由 Git 忽略。Windows 后台入口为 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .cozeproj/scripts/dev_run.ps1`，同命令加 `-Stop` 停止。端口冲突时可设置 `DEPLOY_RUN_PORT` 与 `SERVER_PORT`。
+- [T4审查后修复报告](T4审查后修复报告.md) 列出本机实测结果。TRAE 导入、云端镜像流程、微信模拟器与真机仍需在目标环境验证。`.coze` 的 `server.js` 元数据实际用法待平台核实，已知构建后的服务端入口为 `server/dist/main.js`。
 
 ## 目前范围
 
-三页 UI、共享数据模型与本地模拟业务已迁移。T4 的 21 项 Taro 自动测试、TypeScript、ESLint、H5/微信/NestJS 构建通过；本地 H5 已实际验证新建、标注、鼠标长按备注、窗外暂存、提交、统计和刷新持久化。TRAE 在线与微信实机验收仍待执行。入口 src/app.config.ts；业务页 src/pages/{home,create,results}；数据契约 src/types/poll.ts；统一入口 src/services/poll.ts；仓库 src/services/local/repository.ts；统计与日历算法 src/utils/。模板 server/ 目前只有 /api/hello、/api/health，不是实际业务后端。H5、微信本地存储彼此独立，演示登录及分享并不代表真正账号关联或跨设备加入。
+三个 Taro 业务页共用 `src/services/poll.ts` 与本地 v1 仓库。微信与 H5 存储各自独立。H5 预览在支持 Web Locks 的安全上下文中串行写入整份本地快照，包括首次播种。缺少锁能力时，已有快照可读取，写入及空缓存播种会失败。请在 TRAE 预览中核对实际 HTTPS、嵌入环境及保存结果。答卷或活动信息冲突时页面保留草稿，用户可经返回或取消流程确认放弃并查看最新内容。演示登录与分享保留本地演示语义，服务端骨架只提供 `/api/hello` 与 `/api/health`。
 
 ### T4 预览验收（人工）
 
@@ -18,7 +18,8 @@
 3. 口令加入：无效编号提示、本机已生成编号可再次加入且不重复成员。
 4. 汇总：推荐、点击日历日期旁的浮窗、筛选、逐日成员详情。橙色按钮进入标注，全屏聚焦；单击三态、长按/小笔编辑备注、点击窗外暂存。备注仅随答卷保存，不影响状态。
 5. 返回三选项：保存、放弃、继续；保存后首页与汇总同步，退出再进入本机记录仍在。发起人编辑主题及活动备注、增加日期而不能移除已有日期。确认没有定档功能。
-6. 在 TRAE H5（触屏与鼠标）及微信模拟器验证日历、浮窗、滚动、键盘、胶囊、安全区；确认无模板导航重叠。H5 浏览器自带返回键未拦截，页面自绘返回按钮有提醒。
+6. 在同一浏览器上下文用两个标签页编辑同一游客答卷，确认先保存的状态与备注完整保留，旧草稿显示冲突，重复保存仍受保护。
+7. 在 TRAE H5（触屏与鼠标）及微信模拟器验证日历、浮窗、滚动、键盘、胶囊、安全区；确认无模板导航重叠。H5 浏览器自带返回键未拦截，页面自绘返回按钮有提醒。
 
 ## T4 验收门槛（待用户执行）
 
@@ -38,14 +39,15 @@
 | findByCode / findById / getDetail | findByCode 按 6 位字符串精确查找，findById 按 ID 取摘要，getDetail 按 ID 取详情；按实际访问权限检查，不以客户端传入 isMe 作为身份 |
 | join | 编码加入，幂等；重复加入不重复成员 |
 | create | 校验主题 1–32 字符、活动备注 0–60 字符、有效候选日期至少 1 天，编码唯一；服务端处理创建幂等 |
-| saveAnswers | 当前身份的整份三态答卷及个人日期备注替换写入，校验候选日期和 60 字符上限，空白不等于不行；事务写入并返回详情 |
-| edit | 仅发起人可改主题、活动备注及新增日期，不删除原候选日期/已有答卷 |
+| saveAnswers | 按本人基线条件写入，替换当前身份的整份三态答卷及个人日期备注，校验候选日期和 60 字符上限，空白不等于不行；事务写入并返回详情 |
+| edit | 按活动主题及备注基线条件写入，仅发起人可改主题、活动备注及新增日期，不删除原候选日期/已有答卷 |
 | getProfile / rename | 游客也可使用核心流程，稳定的服务端身份，昵称 1–20 字符 |
 
 **与现有前端保持一致的接口细节（以 src/types/poll.ts 为准）：**
 
 - 所有仓库方法都是异步 Promise。list 返回 PollListItem[]；findByCode/findById/join 返回 PollListItem 或 null；create 返回 PollListItem（含新 ID 与编号）；getDetail 返回 PollDetail 或 null；saveAnswers/edit 返回更新后的 PollDetail；getProfile/rename 返回稳定 ID 与昵称。查询不存在要与网络失败明确区分，写操作失败应拒绝并保留页面草稿，不伪造成功。
 - CreatePollInput 为 title、note、candidateDates；EditPollInput 为 title、note、addedDates。DateAnswers 是日期键到 free/tentative/busy 的映射，缺键代表未回答；DateNotes 是独立日期文本映射。两者全量替换，省略 notes 表示空映射，空文本不存储。
+- `getDetail` 返回各自独立的 `answerVersion` 和 `editVersion`。页面以加载值调用 `saveAnswers(id, answers, notes, expectedVersion)` 和 `edit(id, input, expectedVersion)`。T5 需将其映射为服务端条件更新，并把冲突响应映射到 `PollConflictError`。按成员隔离答卷版本，标题及活动备注独立校验，候选日期在同一事务内追加并去重。
 - 本地 getDetail/findById 查询不会自动加入；saveAnswers 若此前未加入会建立该身份的参与关系（与分享进入后直接标注的现有流程兼容）。T5 必须在服务端确认真实访问范围、加入授权与身份，而非直接暴露整库或任意 ID。查询范围需明确，不能默默改变页面交互。
 - PollListItem 与 PollDetail 包含客户端使用的派生字段（createdByMe、myAnswerSubmitted、submittedCount、memberCount、allFreeDays、previews、members、dateTags 等）；按真实身份和答卷生成。保持六位编号字符串，前导零输入不得转为数字；本地生成 100000–999999。真实创建请求超时后的防重复需要服务端幂等键或等效机制；当前本地页面锁只保护同一页面重复点击/跳转失败，不保证跨网络幂等。
 

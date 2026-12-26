@@ -35,6 +35,11 @@ export function isDateKey(key: string): boolean {
   return year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month)
 }
 
+export function spansYears(dates: string[]): boolean {
+  const firstYear = dates[0]?.slice(0, 4)
+  return dates.some(key => key.slice(0, 4) !== firstYear)
+}
+
 export function formatDateChip(key: string, includeYear = false): string {
   const [year, month, day] = key.split('-').map(Number)
   return `${includeYear ? `${year}年` : ''}${month}月${day}日 周${WEEKDAYS[weekday(year, month, day)]}`

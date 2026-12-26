@@ -5,8 +5,9 @@ import backIcon from "../../assets/icons/back-muted.svg"
 import calendarIcon from "../../assets/icons/calendar-check-teal.svg"
 
 // Keep native controls without the unrelated template UI styling.
-export function ScheduleButton(props: ComponentProps<typeof Button>) {
-  return <Button size="mini" hoverClass="pressed" {...props} />
+export function ScheduleButton({ className, disabled, ...props }: ComponentProps<typeof Button>) {
+  const classes = disabled ? [className, "schedule-button-disabled"].filter(Boolean).join(" ") : className
+  return <Button size="mini" hoverClass="pressed" {...props} className={classes} disabled={disabled} />
 }
 export function ScheduleInput(props: ComponentProps<typeof Input>) {
   return <Input {...props} />

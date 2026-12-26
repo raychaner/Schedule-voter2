@@ -18,3 +18,16 @@ logs/
 .cozeproj/reduction/
 node-compile-cache/
 .codegraph/
+
+# Local exports, database files, logs and additional private certificates
+/private-exports/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.dump
+*.log
+*.pfx
+*.log.error

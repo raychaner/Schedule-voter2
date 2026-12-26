@@ -4,6 +4,8 @@ export type DateAnswers = Record<string, AnswerStatus>
 export type DateNotes = Record<string, string>
 export const DATE_NOTE_LIMIT = 60
 
+export class PollConflictError extends Error {}
+
 export interface PollMember {
   id: string
   name: string
@@ -15,6 +17,7 @@ export interface PollMember {
 }
 
 export interface PollPreview {
+  dateKey: string
   dateLabel: string
   freeCount: number
   totalCount: number
@@ -47,6 +50,9 @@ export interface CreatePollInput {
 }
 
 export interface PollDetail extends PollListItem {
+  /** Baselines returned by the repository for conditional writes. */
+  answerVersion?: string
+  editVersion?: string
   note: string
   candidateDates: string[]
   members: PollMember[]
@@ -66,8 +72,8 @@ export interface PollRepository {
   findById(id: string): Promise<PollListItem | null>
   create(input: CreatePollInput): Promise<PollListItem>
   getDetail(id: string): Promise<PollDetail | null>
-  saveAnswers(id: string, answers: DateAnswers, notes?: DateNotes): Promise<PollDetail>
-  edit(id: string, input: EditPollInput): Promise<PollDetail>
+  saveAnswers(id: string, answers: DateAnswers, notes: DateNotes | undefined, expectedVersion: string | undefined): Promise<PollDetail>
+  edit(id: string, input: EditPollInput, expectedVersion: string | undefined): Promise<PollDetail>
 }
 
 export interface LocalIdentity { id: string; nickname: string }

@@ -55,12 +55,18 @@ if (process.env.COZE_TARO_LOCAL_ACTIVE !== scriptRoot) {
   return;
 }
 
-const taroArgs = ['exec', 'taro', 'build', '--type', taroTypeByTarget[normalizedTarget]];
+const taroArgs = ['build', '--type', taroTypeByTarget[normalizedTarget]];
 if (action === 'preview') {
   taroArgs.push('--preview');
 }
 taroArgs.push(...extraArgs);
 
-run('pnpm', taroArgs, {
-  cwd: process.env.COZE_WORKSPACE_PATH || scriptRoot,
-});
+const cwd = process.env.COZE_WORKSPACE_PATH || scriptRoot;
+if (process.platform === 'win32') {
+  // pnpm's Windows command shim requires a shell. Invoke the project's own
+  // CLI with Node so paths and extra arguments are passed as literal values.
+  const cli = require.resolve('@tarojs/cli/bin/taro', { paths: [cwd] });
+  run(process.execPath, [cli, ...taroArgs], { cwd });
+} else {
+  run('pnpm', ['exec', 'taro', ...taroArgs], { cwd });
+}

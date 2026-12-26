@@ -1,5 +1,5 @@
 import type { AnswerStatus, DateAnswers, DateNotes, PollDetail, PollMember } from '../types/poll'
-import { buildCalendar, formatDateChip } from './calendar'
+import { buildCalendar, formatDateChip, spansYears } from './calendar'
 
 export type AggregateStatus = AnswerStatus | 'unanswered'
 export type ResultFilter = AggregateStatus | 'all'
@@ -54,6 +54,7 @@ export function answerMembers(poll: PollDetail, policy: SummaryPolicy): PollMemb
 
 export function summarizeDates(poll: PollDetail, policy: SummaryPolicy = previewPolicy): DateSummary[] {
   const members = answerMembers(poll, policy)
+  const showYear = spansYears(poll.candidateDates)
   return [...poll.candidateDates].sort().map(key => {
     const groups: Record<AggregateStatus, PollMember[]> = { free: [], tentative: [], busy: [], unanswered: [] }
     for (const member of members) groups[member.submitted ? member.answers[key] ?? 'unanswered' : 'unanswered'].push(member)
@@ -68,7 +69,7 @@ export function summarizeDates(poll: PollDetail, policy: SummaryPolicy = preview
         return member.name + (note ? `（${note}）` : '')
       }).join('、') : '',
     }))
-    return { key, label: formatDateChip(key, false), tag: poll.dateTags[key] ?? '', status, badge, free, tentative, busy, unanswered, total, rows }
+    return { key, label: formatDateChip(key, showYear), tag: poll.dateTags[key] ?? '', status, badge, free, tentative, busy, unanswered, total, rows }
   })
 }
 

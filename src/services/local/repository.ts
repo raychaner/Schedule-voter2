@@ -1,6 +1,6 @@
 import type { AnswerStatus, DateAnswers, DateNotes, IdentityRepository, LocalIdentity, PollDetail, PollListItem, PollRepository } from '../../types/poll'
-import { DATE_NOTE_LIMIT } from '../../types/poll'
-import { candidateRange, isDateKey } from '../../utils/calendar'
+import { DATE_NOTE_LIMIT, PollConflictError } from '../../types/poll'
+import { candidateRange, isDateKey, spansYears } from '../../utils/calendar'
 import { validateCreatePoll } from '../../utils/create'
 import { summarizeDates } from '../../utils/results'
 import { demoDetails } from '../mock/polls'
@@ -75,6 +75,13 @@ function seed(): Snapshot {
   return { version: 1, identity, sequence: 0, polls }
 }
 
+function answerVersion(identity: LocalIdentity, member?: Pick<StoredMember, 'answers' | 'notes'>) {
+  return JSON.stringify([identity.id, Object.entries(member?.answers ?? {}).sort(), Object.entries(member?.notes ?? {}).sort()])
+}
+function editVersion(poll: StoredPoll) {
+  return JSON.stringify([poll.ownerId, poll.title, poll.note])
+}
+
 function detail(p: StoredPoll, identity: LocalIdentity): PollDetail {
   const members = p.members.map(m => ({
     id: m.id, name: m.id === identity.id ? identity.nickname + '(我)' : m.nickname,
@@ -88,17 +95,20 @@ function detail(p: StoredPoll, identity: LocalIdentity): PollDetail {
     createdByMe: p.ownerId === identity.id, memberCount: members.length, submittedCount: members.filter(m => m.submitted).length,
     myAnswerSubmitted: !!mine?.submitted, candidateDates: [...p.candidateDates], candidateLabel: candidateRange(p.candidateDates),
     dateTags: { ...p.dateTags }, members, allFreeDays: 0, previews: [],
+    answerVersion: answerVersion(identity, p.members.find(m => m.id === identity.id)),
+    editVersion: editVersion(p),
   }
   const summaries = summarizeDates(poll)
+  const showYear = spansYears(p.candidateDates)
   const rank = { free: 0, tentative: 1, busy: 2, unanswered: 3 }
   poll.allFreeDays = summaries.filter(d => d.status === 'free').length
   poll.previews = summaries.filter(d => d.status !== 'unanswered')
     .sort((a, b) => rank[a.status] - rank[b.status] || b.free - a.free || a.key.localeCompare(b.key)).slice(0, 3)
-    .map(d => ({ dateLabel: Number(d.key.slice(5, 7)) + '/' + Number(d.key.slice(8, 10)), freeCount: d.free, totalCount: d.total, status: d.status as AnswerStatus }))
+    .map(d => ({ dateKey: d.key, dateLabel: (showYear ? d.key.slice(0, 4) + "/" : "") + Number(d.key.slice(5, 7)) + '/' + Number(d.key.slice(8, 10)), freeCount: d.free, totalCount: d.total, status: d.status as AnswerStatus }))
   return poll
 }
 function listItem(p: StoredPoll, identity: LocalIdentity): PollListItem {
-  const { members: _members, dateTags: _tags, ...item } = detail(p, identity)
+  const { members: _members, dateTags: _tags, answerVersion: _answerVersion, editVersion: _editVersion, ...item } = detail(p, identity)
   return item
 }
 function memberFor(identity: LocalIdentity): StoredMember {
@@ -106,62 +116,71 @@ function memberFor(identity: LocalIdentity): StoredMember {
 }
 
 export function createLocalRepository(storage: LocalStorage): PollRepository & IdentityRepository {
-  function load(): Snapshot {
+  async function write<T>(operation: (state: Snapshot) => T): Promise<T> {
+    const run = () => operation(load(storage.read()))
+    return storage.withWriteLock ? storage.withWriteLock(run) : run()
+  }
+  async function read(): Promise<Snapshot> {
     const value = storage.read()
+    return value === undefined ? write(state => state) : load(value)
+  }
+  function load(value: unknown): Snapshot {
     if (value === undefined) {
       const initial = seed()
-      storage.write(copy(initial))
+      commit(initial)
       return initial
     }
     if (!validSnapshot(value)) throw new Error('本地数据无法读取（可能损坏或版本不兼容），原数据已保留')
     return copy(value)
   }
-  function commit(state: Snapshot) { storage.write(copy(state)) }
+  function commit(state: Snapshot) {
+    if (!validSnapshot(state)) throw new Error('本地数据校验失败，原数据已保留')
+    storage.write(copy(state))
+  }
   function requirePoll(state: Snapshot, id: string) {
     const p = state.polls.find(item => item.id === id)
     if (!p) throw new Error('未找到统计表')
     return p
   }
   return {
-    async getProfile() { return load().identity },
-    async rename(nickname) {
+    async getProfile() { return (await read()).identity },
+    rename: nickname => write(state => {
       const name = nickname.trim()
       if (!validNickname(name)) throw new Error('昵称须为 1–20 个字符')
-      const state = load()
       state.identity.nickname = name
       for (const p of state.polls) for (const m of p.members) if (m.id === state.identity.id) m.nickname = name
       commit(state)
       return { ...state.identity }
-    },
+    }),
     async list() {
-      const s = load()
+      const s = await read()
       return s.polls.filter(p => p.ownerId === s.identity.id || p.members.some(m => m.id === s.identity.id)).map(p => listItem(p, s.identity))
     },
     async findByCode(code) {
-      const s = load(), p = s.polls.find(item => item.code === code)
+      const s = await read(), p = s.polls.find(item => item.code === code)
       return p ? listItem(p, s.identity) : null
     },
-    async join(code) {
-      const s = load(), p = s.polls.find(item => item.code === code)
+    join: code => write(s => {
+      const p = s.polls.find(item => item.code === code)
       if (!p) return null
       if (!p.members.some(m => m.id === s.identity.id)) {
         p.members.push(memberFor(s.identity))
         commit(s)
       }
       return listItem(p, s.identity)
-    },
+    }),
     async findById(id) {
-      const s = load(), p = s.polls.find(item => item.id === id)
+      const s = await read(), p = s.polls.find(item => item.id === id)
       return p ? listItem(p, s.identity) : null
     },
     async getDetail(id) {
-      const s = load(), p = s.polls.find(item => item.id === id)
+      const s = await read(), p = s.polls.find(item => item.id === id)
       return p ? detail(p, s.identity) : null
     },
-    async create(input) {
+    create: input => write(s => {
       const error = validateCreatePoll(input)
       if (error) throw new Error(error)
-      const s = load(), used = new Set(s.polls.map(p => p.code))
+      const used = new Set(s.polls.map(p => p.code))
       const start = Math.floor(Math.random() * 900000)
       let code = ''
       for (let i = 0; i < 900000; i++) {
@@ -170,7 +189,10 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
       }
       if (!code) throw new Error('暂时无法生成编号，请稍后再试')
       let id: string
-      do { id = 'local-' + (++s.sequence) } while (s.polls.some(p => p.id === id))
+      do {
+        if (s.sequence >= Number.MAX_SAFE_INTEGER) throw new Error('本地活动序号已达上限')
+        id = 'local-' + (++s.sequence)
+      } while (s.polls.some(p => p.id === id))
       const p: StoredPoll = {
         id, code, title: input.title.trim(), note: input.note.trim(), ownerId: s.identity.id, isDemo: false,
         candidateDates: [...new Set(input.candidateDates)].sort(), dateTags: {}, members: [memberFor(s.identity)],
@@ -178,9 +200,11 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
       s.polls.unshift(p)
       commit(s)
       return listItem(p, s.identity)
-    },
-    async saveAnswers(id, answers, notes = {}) {
-      const s = load(), p = requirePoll(s, id)
+    }),
+    saveAnswers: (id, answers, notes = {}, expectedVersion) => write(s => {
+      const p = requirePoll(s, id)
+      const index = p.members.findIndex(m => m.id === s.identity.id)
+      if (answerVersion(s.identity, p.members[index]) !== expectedVersion) throw new PollConflictError()
       const allowed = new Set(p.candidateDates), clean: DateAnswers = {}, cleanNotes: DateNotes = {}
       for (const [key, status] of Object.entries(answers)) {
         if (!allowed.has(key) || !statuses.includes(status)) throw new Error('日期或标注状态无效')
@@ -191,15 +215,15 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
         if (note.trim()) cleanNotes[key] = note.trim()
       }
       const member = { ...memberFor(s.identity), answers: clean, notes: cleanNotes }
-      const index = p.members.findIndex(m => m.id === s.identity.id)
       if (index >= 0) p.members[index] = member
       else p.members.push(member)
       commit(s)
       return detail(p, s.identity)
-    },
-    async edit(id, input) {
-      const s = load(), p = requirePoll(s, id)
+    }),
+    edit: (id, input, expectedVersion) => write(s => {
+      const p = requirePoll(s, id)
       if (p.ownerId !== s.identity.id) throw new Error('只有发起人可以编辑')
+      if (editVersion(p) !== expectedVersion) throw new PollConflictError()
       if (!input.addedDates.every(isDateKey)) throw new Error('候选日期无效')
       const candidateDates = [...new Set([...p.candidateDates, ...input.addedDates])].sort()
       const error = validateCreatePoll({ ...input, candidateDates })
@@ -207,6 +231,6 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
       p.title = input.title.trim(); p.note = input.note.trim(); p.candidateDates = candidateDates
       commit(s)
       return detail(p, s.identity)
-    },
+    }),
   }
 }

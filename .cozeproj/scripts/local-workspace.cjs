@@ -19,8 +19,8 @@ const inside = (root, candidate) => candidate === root || candidate.startsWith(`
 const onDrive = inside(drive, source);
 const digest = value => createHash('sha256').update(value).digest('hex');
 // Separate from /tmp/nm: older dependency helpers clean unknown entries there.
-const cacheRoot = path.join(os.tmpdir(), `coze-taro-${process.getuid()}`);
-const projectCache = path.join(cacheRoot, digest(source));
+let cacheRoot;
+let projectCache;
 const exclusions = [
   'node_modules', '.git', '/logs', '.pnpm-store', '.next', '.nuxt', '.output',
   '/dist', '/dist-web', '/dist-tt', '/server/dist', '/dist-server', '.cache', '.turbo', '*.tsbuildinfo',
@@ -78,15 +78,19 @@ function run(command, args, cwd, env = process.env) {
     child.once('exit', (code, signal) => {
       children.delete(child);
       if (code === 0) resolve();
-      else reject(new Error(`${command} exited with ${signal || code}`));
+      else reject(Object.assign(new Error(`${command} exited with ${signal || code}`), { exitCode: code }));
     });
   });
 }
 
 function ensureCache() {
+  if (typeof process.getuid !== 'function') throw new Error('Coze Drive mirroring requires POSIX ownership checks');
+  const uid = process.getuid();
+  cacheRoot = path.join(os.tmpdir(), `coze-taro-${uid}`);
+  projectCache = path.join(cacheRoot, digest(source));
   for (const dir of [cacheRoot, projectCache]) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (fs.lstatSync(dir).isSymbolicLink() || fs.statSync(dir).uid !== process.getuid()) {
+    if (fs.lstatSync(dir).isSymbolicLink() || fs.statSync(dir).uid !== uid) {
       throw new Error(`Refusing unmanaged workspace directory: ${dir}`);
     }
     if (inside(drive, fs.realpathSync(dir))) {
@@ -347,5 +351,5 @@ async function main() {
 
 main().catch(error => {
   console.error(`[taro] ${error.message}`);
-  process.exitCode = process.exitCode || 1;
+  process.exitCode = process.exitCode || error.exitCode || 1;
 });

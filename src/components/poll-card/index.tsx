@@ -14,7 +14,7 @@ export function PollCard({ poll, onOpen }: { poll: PollListItem; onOpen: (id: st
         : poll.allFreeDays > 0 ? <View className="badge badge-free"><View className="badge-dot" />{poll.allFreeDays}天全员有空</View> : <View className="badge badge-neutral">已标注</View>}
     </View>
     <View className="preview-row">
-      {poll.previews.length > 0 && poll.myAnswerSubmitted ? <View className="previews">{poll.previews.map(item => <View key={item.dateLabel} className={"preview-pill mono " + item.status}>{item.dateLabel} {item.freeCount}/{item.totalCount}</View>)}</View> : <Text className="candidate">候选 {poll.candidateLabel}</Text>}
+      {poll.previews.length > 0 && poll.myAnswerSubmitted ? <View className="previews">{poll.previews.map(item => <View key={item.dateKey} className={"preview-pill mono " + item.status}>{item.dateLabel} {item.freeCount}/{item.totalCount}</View>)}</View> : <Text className="candidate">候选 {poll.candidateLabel}</Text>}
       <View className="detail"><Text>{poll.myAnswerSubmitted ? "看详情" : "去标注"}</Text><Image className="small-icon" src={arrow} mode="aspectFit" /></View>
     </View>
   </View>

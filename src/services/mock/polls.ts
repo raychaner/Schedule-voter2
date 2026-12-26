@@ -7,9 +7,9 @@ const fixtures: PollListItem[] = [
     createdByMe: false, submittedCount: 6, memberCount: 6,
     myAnswerSubmitted: true, allFreeDays: 2,
     previews: [
-      { dateLabel: '1/1', freeCount: 6, totalCount: 6, status: 'free' },
-      { dateLabel: '1/3', freeCount: 6, totalCount: 6, status: 'free' },
-      { dateLabel: '1/2', freeCount: 5, totalCount: 6, status: 'tentative' },
+      { dateKey: '2027-01-01', dateLabel: '1/1', freeCount: 6, totalCount: 6, status: 'free' },
+      { dateKey: '2027-01-03', dateLabel: '1/3', freeCount: 6, totalCount: 6, status: 'free' },
+      { dateKey: '2027-01-02', dateLabel: '1/2', freeCount: 5, totalCount: 6, status: 'tentative' },
     ],
   },
   {

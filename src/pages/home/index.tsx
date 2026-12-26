@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { View, Text, Image } from "@tarojs/components"
 import Taro, { useDidShow } from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
@@ -35,17 +35,22 @@ export default function HomePage() {
   const [nicknameError, setNicknameError] = useState("")
   const [renaming, setRenaming] = useState(false)
   const renameLock = useRef(false)
+  const listRequest = useRef(0)
   const stats = profileCounts(items)
 
+  useEffect(() => () => { ++listRequest.current }, [])
   async function reloadPolls() {
+    const request = ++listRequest.current
     setLoading(true); setLoadError(false)
     try {
-      const all = await polls.list()
       const profile = await identity.getProfile()
-      setItems(all); setNickname(profile.nickname)
+      const all = await polls.list()
+      if (request !== listRequest.current) return
+      setItems(all)
+      if (!renameLock.current) setNickname(profile.nickname)
     } catch {
-      setItems([]); setLoadError(true)
-    } finally { setLoading(false) }
+      if (request === listRequest.current) { setItems([]); setLoadError(true) }
+    } finally { if (request === listRequest.current) setLoading(false) }
   }
   useDidShow(() => { void reloadPolls() })
   async function openPoll(id: string) {
@@ -81,6 +86,7 @@ export default function HomePage() {
     try {
       const profile = await identity.rename(name)
       setNickname(profile.nickname); setNicknameOpen(false)
+      void reloadPolls()
       void Taro.showToast({ title: "昵称已保存", icon: "success" })
     } catch { setNicknameError("保存失败，请重试") }
     finally { renameLock.current = false; setRenaming(false) }
@@ -93,7 +99,7 @@ export default function HomePage() {
         <View className="hero-heading"><Text className="hero-title serif">一秒约齐大家的时间</Text><View className="traffic"><View className="dot free" /><View className="dot tentative" /><View className="dot busy" /></View></View>
         <Text className="hero-copy">在日历上用绿、黄、红标出有空、待定与不行，系统自动汇总全员最佳日期。</Text>
         <View className="hero-actions">
-          <ScheduleButton className="primary-button create-button" onClick={() => { void Taro.navigateTo({ url: "/pages/create/index" }) }}><Image className="icon" src={add} mode="aspectFit" />发起新统计</ScheduleButton>
+          <ScheduleButton className="primary-button create-button" onClick={() => { void Taro.navigateTo({ url: "/pages/create/index" }).catch(() => Taro.showToast({ title: "打开失败，请重试", icon: "none" })) }}><Image className="icon" src={add} mode="aspectFit" />发起新统计</ScheduleButton>
           <ScheduleButton className="secondary-button join-button" onClick={openJoin}><Image className="icon icon-small" src={qr} mode="aspectFit" />口令加入</ScheduleButton>
         </View>
       </View>
