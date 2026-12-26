@@ -153,7 +153,7 @@ export class PollsService {
     if (result?.status === 'expired') throw new UnauthorizedException('游客会话已失效，请重试')
     if (result?.status === 'conflict') return { status: 'conflict' as const, conflictCount: result.conflictCount }
     if (result?.status !== 'linked') throw new Error('微信登录未完成')
-    return { status: 'linked' as const, token, profile: result.profile as ProfileIdentity }
+    return { status: 'linked' as const, token, firstLogin: result.firstLogin === true, profile: result.profile as ProfileIdentity }
   }
 
   async logoutWechat(identity: ProfileIdentity, token: string): Promise<null> {

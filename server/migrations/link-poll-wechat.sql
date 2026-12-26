@@ -18,6 +18,7 @@ declare
   guest public.poll_profiles%rowtype;
   account public.poll_profiles%rowtype;
   conflicts integer;
+  first_login boolean;
 begin
   if p_preference is not null and p_preference not in ('guest', 'wechat') then
     raise exception 'invalid conflict preference';
@@ -31,7 +32,8 @@ begin
   if not found then return jsonb_build_object('status', 'expired'); end if;
 
   select * into account from public.poll_profiles where wechat_openid = p_openid for update;
-  if not found then
+  first_login := not found;
+  if first_login then
     update public.poll_profiles set wechat_openid = p_openid, guest_token_hash = null, updated_at = now()
       where id = guest.id returning * into account;
   else
@@ -81,7 +83,7 @@ begin
   end if;
 
   insert into public.poll_wechat_sessions (token_hash, profile_id) values (p_token_hash, account.id);
-  return jsonb_build_object('status', 'linked', 'profile', jsonb_build_object(
+  return jsonb_build_object('status', 'linked', 'firstLogin', first_login, 'profile', jsonb_build_object(
     'id', account.id, 'nickname', account.nickname, 'wechatLinked', true
   ));
 end;

@@ -39,7 +39,7 @@ const taro = {
 const originalLoad = Module._load
 Module._load = function (id, ...args) {
   if (id === 'react') return reactHooks
-  if (id === '@tarojs/components') return { View: 'View', Text: 'Text', Image: 'Image', Button: 'Button', Input: 'Input', Form: 'Form', ScrollView: 'ScrollView', Textarea: 'Textarea' }
+  if (id === '@tarojs/components') return { View: 'View', Text: 'Text', Image: 'Image', Button: 'Button', Input: 'Input', Checkbox: 'Checkbox', CheckboxGroup: 'CheckboxGroup', Form: 'Form', ScrollView: 'ScrollView', Textarea: 'Textarea' }
   if (id === '@tarojs/taro') return { __esModule: true, default: taro, useDidShow(fn) { active.onShow = fn }, useLoad(fn) { active.onLoad = fn }, useShareAppMessage(fn) { active.onShare = fn } }
   if (id === 'react/jsx-runtime') {
     const element = (type, props, key) => ({ type, props, key })
@@ -112,10 +112,13 @@ test('Taro home loads demo records, validates join code and persists nickname', 
   assert.equal(find(h, 'profile-name').props.children, '测试昵称')
 })
 
-test('WeChat profile uploads both avatar sources and keeps native nickname submission optional', async () => {
+test('WeChat login requires explicit agreement and opens optional first-login profile setup', async () => {
   const services = require('../src/services/poll.ts')
   const original = { dataMode: services.dataMode, identity: { ...identity }, list: polls.list, taro: { ...taro } }
   const uploaded = []
+  const flow = []
+  const loginPrompts = []
+  let allowPrivacy = false
   const profile = { id: 'wechat-fixture-a', nickname: '游客昵称', wechatLinked: true }
   let activeProfile = { id: 'guest-fixture', nickname: '游客昵称' }
   const fs = {
@@ -125,7 +128,10 @@ test('WeChat profile uploads both avatar sources and keeps native nickname submi
     services.dataMode = 'remote'
     taro.getEnv = () => 'WEAPP'
     taro.canIUse = () => true
-    taro.login = async () => ({ code: 'fixture-wx-code' })
+    taro.login = async () => { flow.push('login'); return { code: 'fixture-wx-code' } }
+    taro.showModal = async options => { loginPrompts.push(options); return { confirm: true } }
+    taro.requirePrivacyAuthorize = ({ success, fail }) => { flow.push('privacy'); if (allowPrivacy) success(); else fail() }
+    taro.openPrivacyContract = ({ success }) => { flow.push('open-privacy'); success() }
     taro.compressImage = async ({ src }) => ({ tempFilePath: src })
     taro.chooseMedia = async () => ({ tempFiles: [{ tempFilePath: 'wxfile://album-photo' }] })
     taro.getFileSystemManager = () => fs
@@ -133,7 +139,7 @@ test('WeChat profile uploads both avatar sources and keeps native nickname submi
     identity.linkWechat = async code => {
       assert.equal(code, 'fixture-wx-code')
       activeProfile = profile
-      return { status: 'linked', profile }
+      return { status: 'linked', profile, firstLogin: true }
     }
     identity.rename = async name => { activeProfile.nickname = name; return activeProfile }
     identity.updateAvatar = async image => {
@@ -149,23 +155,58 @@ test('WeChat profile uploads both avatar sources and keeps native nickname submi
     tab.props.onClick()
     assert.equal(walk(h.render(), n => n.props.openType === 'chooseAvatar'), undefined)
     click(h, 'primary-button'); await tick()
+    assert.match(find(h, 'login-error').props.children, /请先阅读/)
+    assert.equal(loginPrompts.length, 1)
+    assert.equal(loginPrompts[0].title, '请先勾选协议')
+    assert.match(loginPrompts[0].content, /勾选登录按钮下方的同意框后，再点登录/)
+    assert.equal(walk(h.render(), n => n.type === 'Checkbox').props.checked, false)
+    assert.deepEqual(flow, [])
+    click(h, 'terms-link')
+    assert.ok(find(h, 'policy-modal'))
+    find(h, 'policy-modal').props.children[2].props.children.props.onClick()
+    click(h, 'privacy-link'); await tick()
+    assert.deepEqual(flow, ['open-privacy'])
+    find(h, 'login-agreement').props.onChange({ detail: { value: ['accepted'] } })
+    click(h, 'primary-button'); await tick()
+    assert.match(find(h, 'login-error').props.children, /未能完成隐私授权/)
+    assert.deepEqual(flow, ['open-privacy', 'privacy'])
+    allowPrivacy = true
+    click(h, 'primary-button'); await tick()
+    assert.deepEqual(flow, ['open-privacy', 'privacy', 'privacy', 'login'])
     assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
     assert.equal(find(h, 'profile-name').props.children, '游客昵称')
+
+    const setup = walk(h.render(), n => n.type?.name === 'ProfileSetup')
+    const panel = mount(() => setup.type(setup.props))
+    assert.equal(find(panel, 'setup-nickname').props.type, 'nickname')
+    const manual = walk(panel.tree, n => n.props.children === '自己填写')
+    manual.props.onClick()
+    assert.equal(find(panel, 'setup-nickname').props.type, 'text')
+    find(panel, 'setup-wechat-avatar').props.onChooseAvatar({ detail: { avatarUrl: 'wxfile://onboarding-avatar' } })
+    assert.deepEqual(uploaded, [])
+    walk(panel.render(), n => n.type === 'Form').props.onSubmit({ detail: { value: { nickname: ' 新昵称 ' } } }); await tick()
+    assert.equal(activeProfile.nickname, '新昵称')
+    assert.deepEqual(uploaded.map(value => Buffer.from(value, 'base64').toString()), ['wxfile://onboarding-avatar'])
+    assert.equal(walk(h.render(), n => n.type?.name === 'ProfileSetup'), undefined)
+    const skipped = mount(() => setup.type({ ...setup.props, onClose: () => flow.push('skip') }))
+    click(skipped, 'setup-skip')
+    assert.equal(flow.at(-1), 'skip')
+    assert.equal(uploaded.length, 1)
 
     const picker = walk(h.render(), n => n.props.openType === 'chooseAvatar')
     assert.equal(picker.props.openType, 'chooseAvatar')
     picker.props.onChooseAvatar({ detail: { avatarUrl: 'wxfile://temp-one' } }); await tick()
-    assert.equal(find(h, 'avatar').props.path, '/api/profile/avatar?v=revision-1')
-    click(h, 'avatar-upload'); await tick()
-    assert.deepEqual(uploaded.map(value => Buffer.from(value, 'base64').toString()), ['wxfile://temp-one', 'wxfile://album-photo'])
     assert.equal(find(h, 'avatar').props.path, '/api/profile/avatar?v=revision-2')
+    click(h, 'avatar-upload'); await tick()
+    assert.deepEqual(uploaded.map(value => Buffer.from(value, 'base64').toString()), ['wxfile://onboarding-avatar', 'wxfile://temp-one', 'wxfile://album-photo'])
+    assert.equal(find(h, 'avatar').props.path, '/api/profile/avatar?v=revision-3')
 
     click(h, 'profile-row')
     assert.equal(find(h, 'nickname-input').props.type, 'nickname')
     input(h, 'nickname-input', '尚未确认的旧值')
     assert.equal(find(h, 'confirm-button').props.formType, 'submit')
     walk(h.tree, n => n.type === 'Form').props.onSubmit({ detail: { value: { nickname: '' } } })
-    assert.equal(activeProfile.nickname, '游客昵称')
+    assert.equal(activeProfile.nickname, '新昵称')
     walk(h.render(), n => n.type === 'Form').props.onSubmit({ detail: { value: { nickname: ' 微信昵称 ' } } }); await tick()
     assert.equal(activeProfile.nickname, '微信昵称')
 
@@ -174,7 +215,7 @@ test('WeChat profile uploads both avatar sources and keeps native nickname submi
     assert.equal(find(h, 'avatar').props.path, '')
     activeProfile = profile
     h.onShow(); await tick()
-    assert.equal(find(h, 'avatar').props.path, '/api/profile/avatar?v=revision-2')
+    assert.equal(find(h, 'avatar').props.path, '/api/profile/avatar?v=revision-3')
     click(h, 'avatar-reset'); await tick()
     assert.equal(uploaded.at(-1), null)
     assert.equal(find(h, 'avatar').props.path, '')
@@ -183,6 +224,8 @@ test('WeChat profile uploads both avatar sources and keeps native nickname submi
     Object.assign(identity, original.identity)
     polls.list = original.list
     delete taro.login
+    delete taro.requirePrivacyAuthorize
+    delete taro.openPrivacyContract
     delete taro.compressImage
     delete taro.chooseMedia
     delete taro.canIUse

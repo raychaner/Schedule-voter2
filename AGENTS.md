@@ -24,4 +24,5 @@
 - **数据库与 RLS**：schema 在 `server/src/storage/database/schema.ts`（`poll_profiles`、`polls`、`poll_members`、`poll_wechat_sessions`，另保留平台 `health_check`；目录内只放 `schema.ts` 和官方 `supabase-client.ts`）。用 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts` 同步表结构，再执行 `server/migrations/link-poll-wechat.sql`。业务四表保持 RLS 开启且无 policy，绑定函数仅对 `service_role` 开放。Supabase 环境变量由平台官方加载器读取。
 - **并发与汇总一致性**：远程 `answerVersion`/`editVersion` 是服务端版本字符串，前端只透传或比较相等。数据库用整数列 `answer_version`/`edit_version` 做 CAS 防并发覆盖。已提交成员某天未标计为未回答；备注与昵称由服务端校验长度（昵称 1–20，整体备注与逐日备注 ≤60）。
 - **微信头像与昵称**：登录和资料填写各自可选。「我的」可从相册上传头像，也可用微信 `chooseAvatar` 选择当前微信头像。后端只保存归一化的小头像，已加入同一表的成员能在统计表卡片、详情成员列表、逐日列表及浮窗看到。头像可替换、移除。昵称用原生 `type="nickname"` 或手动填写，确认后对同表成员可见。
+- **登录同意与首次设置**：「我的」在微信登录按钮下提供默认未勾选的《用户协议》和《隐私政策》复选框与可阅读入口。勾选后先调用 `wx.requirePrivacyAuthorize`，使用微信官方隐私授权，再调用 `wx.login`。首次成功绑定由服务端返回 `firstLogin`，打开可跳过的资料设置；微信头像或相册上传在用户确认保存后才上传，昵称可用微信原生建议或手填。拒绝微信授权仍可使用游客模式。
 - **T6 提审前合规待办**：MP 后台隐私指引需声明可选登录使用的微信账号标识、用户主动选用的云端头像、昵称、日期标注与备注的用途、存储期限和联系方式。配置后端 HTTPS `request` 与 `downloadFile` 合法域名，按实际 AppID `wxaac13a36f4640254` 核对类目、备案及隐私指引生效状态，并用真机验收游客、原生分享、登录和资料填写。

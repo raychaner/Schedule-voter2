@@ -6,13 +6,13 @@
 
 1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。保留现有 Supabase 服务端变量，并设置 `WECHAT_APP_ID`（与小程序 `project.config.json` 一致）和 `WECHAT_APP_SECRET`（对应小程序的 AppSecret）。使用扣子平台服务端环境变量，预览和正式环境分别配置。微信登录配置缺失时，其余游客流程仍可使用。
 2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
-3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。已部署旧批次仍可执行这两步，新旧前端与后端应一起切换。
+3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。即使旧版已部署，也要重跑 SQL 更新绑定函数，使它返回 `firstLogin`。前端和后端从同一提交切换。
 4. 在隔离的预览数据库用 `coze dev` 联调。确认 H5 代理与微信请求都能正常发送 `Authorization` 头且日志不记录凭据。新版前端首次调用 `POST /api/profile/guest`，后续请求使用同一会话。刷新后昵称与列表仍在。
 5. 用两个独立访客验收。A 创建并标注一个有空日期后提交；B 的首页起初无此表，详情也不可读。B 输入正确的六位口令后直达汇总，返回首页和刷新都能找到该表。重复入表仍只有一份成员记录。此时显示 **1 人已填写**。B 只存备注仍是 **1**；至少标注一个日期并提交后是 **2**；清空全部状态并保存后恢复为 **1**，表仍在 B 的列表。B 可看同表成员昵称和逐日标注，不能编辑活动。另在同一会话两个标签页验证旧草稿返回 409。
 6. 用同一 AppID 的微信开发者工具和真机验证分享卡片。A 在汇总页点分享，B 打开卡片直达汇总并立即出现在 B 的列表。B 此时不增加分母，提交日期状态后才计入。测试重复打开、失效邀请、未登录打开及复制口令。H5 保留复制口令，普通统计表 ID 只对已有成员开放。[Taro 分享钩子文档](https://docs.taro.zone/docs/hooks#useshareappmessage)
-7. 用微信真机验证登录。A 先作为游客发起、加入并提交答卷，在「我的」选择「微信一键登录」，确认保留记录、昵称及编辑权限。用同一微信在另一设备登录后看到同一份列表；退出一台设备不影响另一台。另用已有微信记录和本机游客重复加入同一张表，确认只统计一次。同一日期出现不同状态或备注时，确认可取消或选择保留微信/游客记录，非冲突日期均保留。核对登录失败后游客流程仍可使用。
+7. 用微信真机验证登录。打开《用户协议》和《隐私政策》，确认登录复选框默认不勾选。未勾选时点登录会弹出「请先勾选协议」，关闭后复选框仍未勾选，也未发起登录。手动勾选并再次点击后，首次授权由微信官方弹窗处理。分别验证拒绝后仍可使用游客模式，以及同意后正常登录。用尚未绑定的测试微信账号登录，确认保留游客记录和编辑权限，并自动打开可跳过的资料设置。分别验证微信昵称、手填昵称、微信头像和相册选择，确认头像在点「保存资料」后才上传。同一微信再次登录可找回同一份列表，退出一台设备不影响另一台。另用已有微信记录和本机游客重复加入同一张表，确认只统计一次。同一日期出现不同状态或备注时，可取消或选择保留微信或游客记录，非冲突日期均保留。[微信官方隐私授权文档](https://developers.weixin.qq.com/miniprogram/dev/framework/user-privacy/PrivacyAuthorize.html)
 8. 在微信「我的」分别测试「上传头像」与「使用当前微信头像」。后者打开微信选择器，由用户选择当前头像；更新微信头像后可再次选择，应用不会主动读取。A 保存后，已入表的 B 在首页卡片发起人、详情页成员名单、逐日列表与浮窗看到新头像，刷新后生效。同一账号换设备也能看到。未入表的访客请求头像应返回 404。删除后各处恢复默认首字。旧版仅本机保存的头像需由用户重新选择后发布。昵称填写仍可选，保存后同表可见。[微信头像昵称填写文档](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/userProfile.html)
-9. 核对微信后台将后端 HTTPS 域名同时加入 `request` 和 `downloadFile` 合法域名，以及备案和类目。隐私指引写明可选微信登录使用的账号标识、云端共享头像、昵称、日期标注与备注的用途、存储期限及联系方式，验证微信隐私提示及取消后的行为。平台复验通过后再用现有部署脚本发布同一提交。
+9. 核对微信后台将后端 HTTPS 域名同时加入 `request` 和 `downloadFile` 合法域名，以及备案和类目。在实际 AppID 的微信后台填写并发布《小程序用户隐私保护指引》，如实写明游客标识、微信账号标识、头像与昵称、选中照片、日期标注、备注的用途和可见范围，填写实际保存期限、运营者联系方式及删除和撤回同意方式。项目内自带用户协议和隐私政策摘要，原生入口通过 `wx.openPrivacyContract` 打开后台的正式指引。配置后用未授权的测试身份验证官方弹窗或拒绝行为，再发布同一提交。
 
 本地复验可运行 `pnpm test`、`pnpm build:server` 和 `node --test server/tests/guest-flow.test.cjs`。API 测试使用真实 NestJS HTTP 入口和临时 PostgREST 测试替身。合并事务可在空测试数据库完成两步迁移后运行 `server/tests/wechat-link.test.sql`，测试数据随事务回滚。实际微信凭证交换与原生卡片需要平台和真机复验。
 
@@ -55,7 +55,7 @@
 | --- | --- | --- | --- | --- |
 | POST | `/api/profile/guest` | 无 | `{ token }` | 建立访客会话，默认昵称「临时访客」；响应禁止缓存 |
 | GET | `/api/profile` | 无 | `{ id, nickname, wechatLinked? }` | 读取当前会话档案，微信会话返回 `wechatLinked: true` |
-| POST | `/api/profile/wechat` | `{ code, preference? }` | `{ status: 'linked', token, profile }` 或 `{ status: 'conflict', conflictCount }` | 仅从游客发起，服务端通过微信 `code2Session` 校验。冲突分支不修改任何记录；选择 `guest` 或 `wechat` 后用新 `wx.login` 凭证提交 |
+| POST | `/api/profile/wechat` | `{ code, preference? }` | `{ status: 'linked', token, profile, firstLogin }` 或 `{ status: 'conflict', conflictCount }` | 仅从游客发起，服务端通过微信 `code2Session` 校验。`firstLogin` 为该微信账号首次绑定。冲突分支不修改记录，选择 `guest` 或 `wechat` 后用新凭证提交 |
 | POST | `/api/profile/logout` | 无 | `null` | 撤销本设备的微信会话，其他设备的会话继续有效 |
 | POST | `/api/profile/rename` | `{ nickname }` | `{ id, nickname }` | 校验 trim 后 1–20 字符；同步更新本人所有成员记录昵称 |
 | POST | `/api/profile/avatar` | `{ image }` | `{ avatarRevision }` | 微信已登录账号可上传 base64 图片或传 `null` 移除；单张源图至多 4 MB，后端只保留不带元数据的 96×96 JPEG 缩略图 |

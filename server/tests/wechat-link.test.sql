@@ -29,6 +29,7 @@ begin
 
   result := link_poll_wechat('account-before-binding', 'account-guest-hash', 'fixture-openid', 'first-session-hash', null);
   assert result ->> 'status' = 'linked';
+  assert (result ->> 'firstLogin')::boolean is true;
   assert result #>> '{profile,id}' = 'account-before-binding';
   assert exists (select 1 from poll_profiles where id = 'account-before-binding' and guest_token_hash is null);
 
@@ -39,6 +40,7 @@ begin
 
   result := link_poll_wechat('guest-before-merge', 'other-guest-hash', 'fixture-openid', 'second-session-hash', 'guest');
   assert result ->> 'status' = 'linked';
+  assert (result ->> 'firstLogin')::boolean is false;
   assert (select count(*) from poll_members) = 3;
   assert (select count(*) from poll_members where member_id = 'account-before-binding') = 3;
   assert (select count(*) from polls where owner_id = 'account-before-binding') = 3;

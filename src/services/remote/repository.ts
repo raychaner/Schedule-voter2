@@ -114,7 +114,7 @@ export function createRemoteRepository(): PollRepository & IdentityRepository {
       if (result.status === 'conflict') return { status: 'conflict', conflictCount: result.conflictCount }
       if (typeof result.token !== 'string' || !GUEST_TOKEN_PATTERN.test(result.token)) throw new Error('登录会话无效，请重试')
       rememberToken(result.token)
-      return { status: 'linked', profile: result.profile }
+      return { status: 'linked', profile: result.profile, firstLogin: result.firstLogin === true }
     },
     async logoutWechat() {
       const token = await getGuestToken()

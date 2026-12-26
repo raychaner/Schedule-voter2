@@ -37,6 +37,12 @@
 .schedule-page.home .identity-badge { background: var(--surface-container); color: var(--muted); padding: 3px 14px; border-radius: 999px; font-size: 23px; }
 .schedule-page.home .profile-login { display: flex; flex-direction: column; gap: 8px; padding-top: 15px; border-top: 1px solid rgba(188,201,198,.5); }
 .schedule-page.home .login-hint { font-size: 23px; color: var(--muted); text-align: center; line-height: 1.35; }
+.schedule-page.home .login-consent { display: flex; align-items: center; gap: 8px; font-size: 24px; line-height: 1.5; color: var(--muted); }
+.schedule-page.home .login-agreement { flex-shrink: 0; padding: 6px 0; }
+.schedule-page.home .login-consent-copy { min-width: 0; }
+.schedule-page.home .policy-link { color: var(--primary); text-decoration: underline; }
+.schedule-page.home .policy-links { gap: 24px; font-size: 24px; }
+.schedule-page.home .login-error { font-size: 24px; color: var(--busy); text-align: center; }
 .schedule-page.home .profile-stats { display: flex; gap: 8px; padding-top: 15px; border-top: 1px solid rgba(188,201,198,.5); }
 .schedule-page.home .stat { flex: 1; background: var(--surface-low); border-radius: 23px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; font-size: 23px; color: var(--muted); }
 .schedule-page.home .stat-value { font-size: 30px; color: var(--ink); font-weight: 600; }
@@ -71,3 +77,12 @@
 .schedule-page.home .nickname-input { letter-spacing: 0; text-align: left; }
 .schedule-page.home .modal-actions .cancel-button, .schedule-page.home .modal-actions .confirm-button { padding: 9px 30px !important; }
 .schedule-page.home .code-input { box-sizing: border-box; }
+.schedule-page.home .policy-scroll { max-height: 60vh; }
+.schedule-page.home .policy-section { display: flex; flex-direction: column; gap: 6px; padding: 0 0 22px; }
+.schedule-page.home .policy-paragraph { font-size: 26px; line-height: 1.6; color: var(--muted); }
+.schedule-page.home .profile-setup .join-field { margin: 15px 0; }
+.schedule-page.home .setup-choices, .schedule-page.home .setup-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.schedule-page.home .setup-choice, .schedule-page.home button.setup-choice[size="mini"] { border: 1px solid var(--outline); border-radius: 999px; padding: 8px 15px !important; color: var(--primary); font-size: 23px; }
+.schedule-page.home .setup-selected, .schedule-page.home button.setup-selected[size="mini"] { border-color: var(--primary); background: var(--surface-container); }
+.schedule-page.home .setup-photo { width: 68px; height: 68px; border-radius: 50%; }
+.schedule-page.home .setup-actions { margin-top: 20px; }

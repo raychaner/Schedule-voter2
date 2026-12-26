@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react"
-import { View, Text, Image, Form } from "@tarojs/components"
+import { Checkbox, CheckboxGroup, View, Text, Image, Form, ScrollView } from "@tarojs/components"
 import Taro, { useDidShow } from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { PollCard } from "../../components/poll-card"
 import { ProfileAvatar } from "../../components/profile-avatar"
 import { polls, identity, isValidJoinCode, dataMode } from "../../services/poll"
-import { readAvatarUpload } from "../../services/platform/wechat-avatar"
+import { chooseAvatarUpload, readAvatarUpload } from "../../services/platform/wechat-avatar"
+import { openWechatPrivacy, requireWechatPrivacy } from "../../services/platform/wechat-privacy"
 import { profileCounts } from "../../utils/home"
 import type { PollListItem } from "../../types/poll"
 import add from "../../assets/icons/add-white.svg"
@@ -18,6 +19,8 @@ import chat from "../../assets/icons/chat-white.svg"
 import badge from "../../assets/icons/badge-teal.svg"
 import info from "../../assets/icons/info-teal.svg"
 import chevron from "../../assets/icons/chevron-muted.svg"
+import { policies, type PolicyKey } from "./policies"
+import { ProfileSetup } from "./profile-setup"
 import "./index.css"
 
 export default function HomePage() {
@@ -38,6 +41,10 @@ export default function HomePage() {
   const avatarLock = useRef(false)
   const [changingSession, setChangingSession] = useState(false)
   const sessionLock = useRef(false)
+  const [acceptedTerms, setAcceptedTerms] = useState(false)
+  const [loginError, setLoginError] = useState("")
+  const [policy, setPolicy] = useState<PolicyKey | null>(null)
+  const [setupOpen, setSetupOpen] = useState(false)
   const canLogin = dataMode === "remote" && Taro.getEnv() === Taro.ENV_TYPE.WEAPP
   const canSetAvatar = canLogin && wechatSignedIn && !!identity.updateAvatar
   const canChooseAvatar = canSetAvatar && Taro.canIUse("button.open-type.chooseAvatar")
@@ -96,11 +103,36 @@ export default function HomePage() {
     const result = await Taro.showModal({ title: "本地登录演示", content: "当前是本地模拟模式，可以预览登录后的界面。", confirmText: "预览" })
     if (result.confirm) setDemoSignedIn(true)
   }
+  async function showPrivacyPolicy() {
+    if (canLogin) {
+      try { await openWechatPrivacy(); return } catch { /* Show the in-app summary when the official page is unavailable. */ }
+    }
+    setPolicy("privacy")
+  }
+  async function startLogin() {
+    if (sessionLock.current) return
+    if (!acceptedTerms) {
+      setLoginError("请先阅读并同意《用户协议》和《隐私政策》")
+      sessionLock.current = true
+      try {
+        await Taro.showModal({
+          title: "请先勾选协议",
+          content: "请阅读《用户协议》和《隐私政策》，勾选登录按钮下方的同意框后，再点登录。",
+          showCancel: false,
+          confirmText: "知道了",
+        })
+      } catch { /* The inline message remains available if the dialog cannot open. */ }
+      finally { sessionLock.current = false }
+      return
+    }
+    void (canLogin ? loginWechat() : previewLogin())
+  }
   async function loginWechat() {
-    if (!canLogin || !identity.linkWechat || sessionLock.current || renameLock.current) return
+    if (!acceptedTerms || !canLogin || !identity.linkWechat || sessionLock.current || renameLock.current) return
     const link = identity.linkWechat
-    sessionLock.current = true; setChangingSession(true)
+    sessionLock.current = true; setChangingSession(true); setLoginError("")
     try {
+      await requireWechatPrivacy()
       let result = await link((await Taro.login()).code)
       if (result.status === "conflict") {
         const choice = await Taro.showActionSheet({
@@ -112,9 +144,10 @@ export default function HomePage() {
       }
       if (result.status !== "linked") throw new Error("微信登录未完成，请重试")
       showProfileSession(true, result.profile.avatarRevision); setNickname(result.profile.nickname)
+      if (result.firstLogin) setSetupOpen(true)
       await reloadPolls()
     } catch (error) {
-      void Taro.showToast({ title: error instanceof Error ? error.message : "微信登录失败，请重试", icon: "none" })
+      setLoginError(error instanceof Error ? error.message : "微信登录失败，请重试")
     } finally { sessionLock.current = false; setChangingSession(false) }
   }
   async function logoutWechat() {
@@ -123,6 +156,7 @@ export default function HomePage() {
     try {
       await identity.logoutWechat()
       showProfileSession(false); setNickname("临时访客"); setItems([])
+      setAcceptedTerms(false); setLoginError("")
       await reloadPolls()
     } catch { void Taro.showToast({ title: "退出失败，请重试", icon: "none" }) }
     finally { sessionLock.current = false; setChangingSession(false) }
@@ -138,15 +172,6 @@ export default function HomePage() {
       void reloadPolls()
     } catch (error) { void Taro.showToast({ title: error instanceof Error ? error.message : "头像保存失败，请重试", icon: "none" }) }
     finally { avatarLock.current = false; setSavingAvatar(false) }
-  }
-  async function chooseAvatarUpload(): Promise<string | undefined> {
-    try {
-      const result = await Taro.chooseMedia({ count: 1, mediaType: ["image"], sourceType: ["album"], sizeType: ["compressed"] })
-      return result.tempFiles[0]?.tempFilePath
-    } catch (error) {
-      if (String((error as { errMsg?: string })?.errMsg ?? "").includes("cancel")) return
-      throw new Error("无法选择照片，请重试")
-    }
   }
   function editNickname() {
     if (sessionLock.current) return
@@ -194,7 +219,15 @@ export default function HomePage() {
         <View className="identity"><ProfileAvatar name={nickname} path={avatarPath} className="avatar" size={108} fallbackIcon={signedIn ? personTeal : personMuted} />
           <View className="identity-text"><View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : demoSignedIn ? "演示登录" : "游客模式"}</Text></View><Text className="hero-copy">{wechatSignedIn ? "在其他设备登录同一微信可找回记录" : demoSignedIn ? "正在预览本地登录状态" : "游客也可发起、加入与标注"}</Text></View>
         </View>
-        {!signedIn && (canLogin || dataMode === "local-demo") && <View className="profile-login"><ScheduleButton className="primary-button" disabled={changingSession} onClick={() => { void (canLogin ? loginWechat() : previewLogin()) }}><Image className="icon" src={chat} mode="aspectFit" />{changingSession ? "登录中…" : canLogin ? "微信一键登录" : "预览登录界面"}</ScheduleButton><Text className="login-hint">{canLogin ? "登录后会关联此设备的游客记录，昵称仍可自行修改" : "游客记录保存在本机，不登录也可发起、加入与标注"}</Text></View>}
+        {!signedIn && (canLogin || dataMode === "local-demo") && <View className="profile-login">
+          <ScheduleButton className="primary-button" disabled={changingSession} onClick={startLogin}><Image className="icon" src={chat} mode="aspectFit" />{changingSession ? "登录中…" : canLogin ? "微信一键登录" : "预览登录界面"}</ScheduleButton>
+          <View className="login-consent">
+            <CheckboxGroup className="login-agreement" onChange={event => { setAcceptedTerms(event.detail.value.includes("accepted")); setLoginError("") }}><Checkbox value="accepted" checked={acceptedTerms} disabled={changingSession} aria-label="我已阅读并同意用户协议和隐私政策" /></CheckboxGroup>
+            <View className="login-consent-copy"><Text>我已阅读并同意</Text><Text className="policy-link terms-link" aria-role="button" onClick={() => setPolicy("terms")}>《用户协议》</Text><Text>和</Text><Text className="policy-link privacy-link" aria-role="button" onClick={() => { void showPrivacyPolicy() }}>《隐私政策》</Text></View>
+          </View>
+          {loginError && <View className="login-error" role="alert">{loginError}</View>}
+          <Text className="login-hint">{canLogin ? "登录可关联此设备的游客记录。头像和昵称可跳过。" : "游客记录保存在本机，不登录也可发起、加入与标注"}</Text>
+        </View>}
         <View className="profile-stats"><View className="stat"><Text className="stat-value mono teal">{stats.created}</Text><Text>我发起的</Text></View><View className="stat"><Text className="stat-value mono">{stats.joined}</Text><Text>我参与的</Text></View></View>
       </View>
       <View className="actions-sheet">
@@ -202,9 +235,10 @@ export default function HomePage() {
         {canSetAvatar && <ScheduleButton className="profile-row avatar-picker avatar-upload" disabled={savingAvatar || changingSession} onClick={() => { void updateAvatar(chooseAvatarUpload) }}><Image className="icon" src={personTeal} mode="aspectFit" /><Text className="row-name">上传头像</Text><Text className="row-value">{savingAvatar ? "保存中…" : "同表成员可见"}</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></ScheduleButton>}
         {canChooseAvatar && <ScheduleButton className="profile-row avatar-picker" openType="chooseAvatar" disabled={savingAvatar || changingSession} onChooseAvatar={event => { const file = event.detail?.avatarUrl; if (typeof file === "string" && file) void updateAvatar(async () => file) }}><Image className="icon" src={personTeal} mode="aspectFit" /><Text className="row-name">使用当前微信头像</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></ScheduleButton>}
         {canSetAvatar && !!avatarPath && <ScheduleButton className="profile-row avatar-picker avatar-reset" disabled={savingAvatar || changingSession} onClick={() => { void updateAvatar(async () => null) }}><Text className="row-name">移除头像</Text></ScheduleButton>}
+        <View className="profile-row policy-links"><Text className="policy-link" aria-role="button" onClick={() => setPolicy("terms")}>用户协议</Text><Text className="policy-link" aria-role="button" onClick={() => { void showPrivacyPolicy() }}>隐私政策</Text></View>
         <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={() => { void Taro.showModal({ title: "哪天有空统计表", content: dataMode === "remote" ? "v1.0 · 轻量日程投票\n当前记录保存在云端数据库，凭 6 位编号邀请好友一起标注。同一统计表的成员可互相查看昵称与逐日标注，请避免填写敏感个人信息。" : "v1.0 · 轻量日程投票\n当前记录仅存于本机，清除小程序缓存可能导致历史记录丢失。尚未连接真实数据库。", showCancel: false }) }}><Image className="icon" src={info} mode="aspectFit" /><Text className="row-name">关于哪天有空统计表</Text><Text className="row-value mono">v1.0</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
       </View>
-      {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); void Taro.showToast({ title: "已退出演示", icon: "none" }) }}>退出登录</ScheduleButton>}
+      {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); setAcceptedTerms(false); void Taro.showToast({ title: "已退出演示", icon: "none" }) }}>退出登录</ScheduleButton>}
       {wechatSignedIn && <ScheduleButton className="secondary-button logout" disabled={changingSession || savingAvatar} onClick={() => { void logoutWechat() }}>退出微信登录</ScheduleButton>}
     </View>}
     <View className="tab-bar">
@@ -221,6 +255,12 @@ export default function HomePage() {
     </View></View>}
     {nicknameOpen && <View className="modal-backdrop" onClick={closeNickname}><View className="join-modal" onClick={e => e.stopPropagation()}>
       {canFillWechatNickname ? <Form onSubmit={event => { void saveNickname(event.detail.value?.nickname) }}>{nicknameFields}</Form> : nicknameFields}
+    </View></View>}
+    {setupOpen && wechatSignedIn && <ProfileSetup wechatNickname={canFillWechatNickname} wechatAvatar={canChooseAvatar} onClose={() => { setSetupOpen(false); void reloadPolls() }} />}
+    {policy && <View className="modal-backdrop" onClick={() => setPolicy(null)}><View className="join-modal policy-modal" onClick={event => event.stopPropagation()}>
+      <View className="modal-heading"><Text>{policies[policy].title}</Text><View className="modal-close" aria-role="button" aria-label="关闭" onClick={() => setPolicy(null)}>×</View></View>
+      <ScrollView className="policy-scroll" scrollY>{policies[policy].sections.map(([title, content]) => <View key={title} className="policy-section"><Text className="field-label">{title}</Text><Text className="policy-paragraph">{content}</Text></View>)}</ScrollView>
+      <View className="modal-actions"><ScheduleButton className="confirm-button" onClick={() => setPolicy(null)}>关闭</ScheduleButton></View>
     </View></View>}
   </View>
 }
