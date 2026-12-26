@@ -1,0 +1,49 @@
+import { boolean, index, integer, jsonb, pgTable, serial, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
+
+export const healthCheck = pgTable("health_check", {
+	id: serial().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow(),
+});
+
+export const pollProfiles = pgTable("poll_profiles", {
+	id: varchar("id", { length: 64 }).primaryKey(),
+	nickname: varchar("nickname", { length: 20 }).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+});
+
+export const polls = pgTable("polls", {
+	id: varchar("id", { length: 36 }).primaryKey().default(sql`gen_random_uuid()`),
+	code: varchar("code", { length: 6 }).notNull(),
+	title: varchar("title", { length: 32 }).notNull(),
+	note: varchar("note", { length: 60 }).notNull().default(""),
+	ownerId: varchar("owner_id", { length: 64 }).notNull().references(() => pollProfiles.id),
+	isDemo: boolean("is_demo").notNull().default(false),
+	candidateDates: jsonb("candidate_dates").notNull(),
+	dateTags: jsonb("date_tags").notNull().default({}),
+	editVersion: integer("edit_version").notNull().default(1),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (table) => [
+	uniqueIndex("polls_code_unique").on(table.code),
+	index("polls_owner_id_idx").on(table.ownerId),
+	index("polls_is_demo_idx").on(table.isDemo),
+	index("polls_created_at_idx").on(table.createdAt),
+]);
+
+export const pollMembers = pgTable("poll_members", {
+	id: varchar("id", { length: 36 }).primaryKey().default(sql`gen_random_uuid()`),
+	pollId: varchar("poll_id", { length: 36 }).notNull().references(() => polls.id, { onDelete: "cascade" }),
+	memberId: varchar("member_id", { length: 64 }).notNull().references(() => pollProfiles.id),
+	nickname: varchar("nickname", { length: 20 }).notNull(),
+	answers: jsonb("answers").notNull().default({}),
+	notes: jsonb("notes").notNull().default({}),
+	answerVersion: integer("answer_version").notNull().default(0),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (table) => [
+	uniqueIndex("poll_members_poll_member_unique").on(table.pollId, table.memberId),
+	index("poll_members_poll_id_idx").on(table.pollId),
+	index("poll_members_member_id_idx").on(table.memberId),
+]);

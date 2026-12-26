@@ -2,6 +2,9 @@
 echo "⚙️ dev_run.sh 开始运行"
 set -Eeuo pipefail
 
+# Platform preview defaults to the real backend database; override with TARO_APP_DATA_MODE=local for local demo.
+export TARO_APP_DATA_MODE="${TARO_APP_DATA_MODE:-remote}"
+
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 if [[ "${COZE_TARO_LOCAL_ACTIVE:-}" != "${ROOT_DIR}" ]]; then
     exec node "$ROOT_DIR/.cozeproj/scripts/local-workspace.cjs" dev "$@"

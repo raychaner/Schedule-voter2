@@ -5,7 +5,7 @@ import { ScheduleButton, ScheduleHeader, ScheduleInput, ScheduleTextarea } from 
 import { CandidateCalendar } from "../../components/candidate-calendar"
 import { backToHome, disableNativeLeaveAlert, navigationMetrics } from "../../services/platform/navigation"
 import { listenForDateHold } from "../../services/platform/date-long-press"
-import { polls } from "../../services/poll"
+import { polls, dataMode } from "../../services/poll"
 import { DATE_NOTE_LIMIT, PollConflictError, type DateAnswers, type DateNotes, type PollDetail } from "../../types/poll"
 import { buildCalendar, currentMonth, formatDateChip, shiftMonth, spansYears, toggleDate, WEEKDAYS } from "../../utils/calendar"
 import { getRecommendations, nextAnswer, ownAnswers, ownNotes, resultMonths, sameAnswers, summarizeDates, previewPolicy, statusLabel, type ResultMode, type ResultFilter, type DateSummary } from "../../utils/results"
@@ -226,6 +226,11 @@ export default function ResultsPage() {
   async function copy(data: string) { if (!data) return; try { await Taro.setClipboardData({ data }) } catch { toast("复制失败，请重试") } }
   async function sharePreview() {
     try {
+      if (dataMode === "remote" && poll) {
+        const result = await Taro.showModal({ title: "邀请好友填写", content: `把 6 位编号 ${poll.code} 发给好友：好友在首页点「口令加入」输入编号即可一起填写。同一统计表的成员可互相查看昵称和逐日标注。`, confirmText: "复制编号", cancelText: "关闭" })
+        if (result.confirm && poll) void copy(poll.code)
+        return
+      }
       const result = await Taro.showModal({ title: "本地分享演示", content: "当前统计表及标注仅保存在本机，尚不能邀请其他设备的好友填写。正式分享将在真实后端接入后验证。", confirmText: "复制编号" })
       if (result.confirm && poll) void copy(poll.code)
     } catch { toast("打开分享提示失败，请重试") }
@@ -276,7 +281,7 @@ export default function ResultsPage() {
       <View className="results-main">
         {mode === "summary" && <>
           <View className="overview">
-            <View className="title-row"><Text className="poll-title serif">{poll.title}</Text><Text className="demo-tag">{poll.isDemo ? "演示数据" : "本地记录"}</Text></View>
+            <View className="title-row"><Text className="poll-title serif">{poll.title}</Text><Text className="demo-tag">{poll.isDemo ? "演示数据" : dataMode === "remote" ? "云端记录" : "本地记录"}</Text></View>
             <Text className="byline">由 <Text className="creator">{poll.creator}</Text> 发起 · <Text className="mono">{poll.submittedCount}</Text> 人已填写</Text>
             {!!poll.note && <Text className="note">备注：{poll.note}</Text>}
             <View className="code-row"><Text className="code-chip mono">编号 {poll.code}</Text><View className="copy-chip" aria-role="button" onClick={() => { void copy(poll.code) }}><Image className="tiny-icon" src={copyIcon} mode="aspectFit" />复制</View></View>

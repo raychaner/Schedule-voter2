@@ -3,7 +3,7 @@ import { View, Text, Image } from "@tarojs/components"
 import Taro, { useDidShow } from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { PollCard } from "../../components/poll-card"
-import { polls, identity, isValidJoinCode } from "../../services/poll"
+import { polls, identity, isValidJoinCode, dataMode } from "../../services/poll"
 import { profileCounts } from "../../utils/home"
 import type { PollListItem } from "../../types/poll"
 import add from "../../assets/icons/add-white.svg"
@@ -65,7 +65,7 @@ export default function HomePage() {
     joinLock.current = true; setJoining(true); setJoinError("")
     try {
       const poll = await polls.join(joinCode.trim())
-      if (!poll) { setJoinError("未找到本机统计表，请确认编号"); return }
+      if (!poll) { setJoinError(dataMode === "remote" ? "未找到该编号的统计表，请确认编号" : "未找到本机统计表，请确认编号"); return }
       try {
         await Taro.navigateTo({ url: "/pages/results/index?id=" + encodeURIComponent(poll.id) })
         setJoinOpen(false); setJoinCode("")
@@ -104,20 +104,20 @@ export default function HomePage() {
         </View>
       </View>
       <View className="section">
-        <View className="section-heading"><Text className="section-title">我的统计表</Text><Text className="section-count mono">共 {items.length} 个 · 本地</Text></View>
-        <View className="poll-list">{loading ? <View className="empty-state">正在加载…</View> : loadError ? <View className="empty-state" onClick={() => { void reloadPolls() }}>本地数据加载失败（原数据未覆盖），点击重试</View> : !items.length ? <View className="empty-state">暂无统计表</View> : items.map(poll => <PollCard key={poll.id} poll={poll} onOpen={openPoll} />)}</View>
+        <View className="section-heading"><Text className="section-title">我的统计表</Text><Text className="section-count mono">共 {items.length} 个 · {dataMode === "remote" ? "云端" : "本地"}</Text></View>
+        <View className="poll-list">{loading ? <View className="empty-state">正在加载…</View> : loadError ? <View className="empty-state" onClick={() => { void reloadPolls() }}>{dataMode === "remote" ? "云端数据加载失败，点击重试" : "本地数据加载失败（原数据未覆盖），点击重试"}</View> : !items.length ? <View className="empty-state">暂无统计表</View> : items.map(poll => <PollCard key={poll.id} poll={poll} onOpen={openPoll} />)}</View>
       </View>
     </View> : <View className="main">
       <View className="sheet profile-sheet">
         <View className="identity"><View className={"avatar " + (demoSignedIn ? "avatar-signed" : "")}><Image className="avatar-icon" src={demoSignedIn ? personTeal : personMuted} mode="aspectFit" /></View>
           <View className="identity-text"><View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{demoSignedIn ? "演示登录" : "游客模式"}</Text></View><Text className="hero-copy">{demoSignedIn ? "仅预览登录状态，未绑定真实微信账号" : "未绑定微信账号，不影响发起、加入与标注"}</Text></View>
         </View>
-        {!demoSignedIn && <View className="profile-login"><ScheduleButton className="primary-button" onClick={() => { void previewLogin() }}><Image className="icon" src={chat} mode="aspectFit" />微信授权登录</ScheduleButton><Text className="login-hint">游客记录保存在本机，不登录也可发起、加入与标注</Text></View>}
+        {!demoSignedIn && <View className="profile-login"><ScheduleButton className="primary-button" onClick={() => { void previewLogin() }}><Image className="icon" src={chat} mode="aspectFit" />微信授权登录</ScheduleButton><Text className="login-hint">{dataMode === "remote" ? "游客答卷保存在云端数据库，不登录也可发起、加入与标注" : "游客记录保存在本机，不登录也可发起、加入与标注"}</Text></View>}
         <View className="profile-stats"><View className="stat"><Text className="stat-value mono teal">{stats.created}</Text><Text>我发起的</Text></View><View className="stat"><Text className="stat-value mono">{stats.joined}</Text><Text>我参与的</Text></View></View>
       </View>
       <View className="actions-sheet">
         <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={editNickname}><Image className="icon" src={badge} mode="aspectFit" /><Text className="row-name">修改标注显示昵称</Text><Text className="row-value">{nickname}</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
-        <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={() => { void Taro.showModal({ title: "哪天有空统计表", content: "v1.0 · 轻量日程投票\n当前记录仅存于本机，清除小程序缓存可能导致历史记录丢失。尚未连接真实数据库。", showCancel: false }) }}><Image className="icon" src={info} mode="aspectFit" /><Text className="row-name">关于哪天有空统计表</Text><Text className="row-value mono">v1.0</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
+        <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={() => { void Taro.showModal({ title: "哪天有空统计表", content: dataMode === "remote" ? "v1.0 · 轻量日程投票\n当前记录保存在云端数据库，凭 6 位编号邀请好友一起标注。同一统计表的成员可互相查看昵称与逐日标注，请避免填写敏感个人信息。" : "v1.0 · 轻量日程投票\n当前记录仅存于本机，清除小程序缓存可能导致历史记录丢失。尚未连接真实数据库。", showCancel: false }) }}><Image className="icon" src={info} mode="aspectFit" /><Text className="row-name">关于哪天有空统计表</Text><Text className="row-value mono">v1.0</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
       </View>
       {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); void Taro.showToast({ title: "已退出演示", icon: "none" }) }}>退出登录</ScheduleButton>}
     </View>}
@@ -135,7 +135,7 @@ export default function HomePage() {
     </View></View>}
     {nicknameOpen && <View className="modal-backdrop" onClick={closeNickname}><View className="join-modal" onClick={e => e.stopPropagation()}>
       <View className="modal-heading"><Text>修改标注显示昵称</Text><View className="modal-close" onClick={closeNickname}>×</View></View>
-      <View className="join-field"><ScheduleInput className="code-input nickname-input" maxlength={20} value={nicknameDraft} placeholder="请输入 1–20 字符的昵称" onInput={e => { setNicknameDraft(e.detail.value); setNicknameError("") }} confirmType="done" onConfirm={() => { void saveNickname() }} disabled={renaming} />{nicknameError && <Text className="join-error">{nicknameError}</Text>}</View>
+      <View className="join-field"><ScheduleInput className="code-input nickname-input" maxlength={20} value={nicknameDraft} placeholder="请输入 1–20 字符的昵称" onInput={e => { setNicknameDraft(e.detail.value); setNicknameError("") }} confirmType="done" onConfirm={() => { void saveNickname() }} disabled={renaming} />{nicknameError ? <Text className="join-error">{nicknameError}</Text> : dataMode === "remote" && <Text className="small-text">昵称和逐日标注将展示给同一统计表的其他参与者</Text>}</View>
       <View className="modal-actions"><ScheduleButton className="cancel-button" disabled={renaming} onClick={closeNickname}>取消</ScheduleButton><ScheduleButton className="confirm-button" disabled={renaming} onClick={() => { void saveNickname() }}>保存</ScheduleButton></View>
     </View></View>}
   </View>

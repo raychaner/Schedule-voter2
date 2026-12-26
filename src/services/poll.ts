@@ -1,12 +1,18 @@
-import type { PollRepository } from '../types/poll'
+import type { IdentityRepository, PollRepository } from '../types/poll'
 import { createLocalRepository } from './local/repository'
 import { deviceStorage } from './local/storage'
+import { createRemoteRepository } from './remote/repository'
 
-// Local-only stage. No requests or production database connection.
-export const dataMode = 'local-demo' as const
-const local = createLocalRepository(deviceStorage)
-export const polls: PollRepository = local
-export const identity = { getProfile: local.getProfile, rename: local.rename }
+// Defaults to local-demo unless TARO_APP_DATA_MODE=remote is injected at build time.
+export const dataMode: 'local-demo' | 'remote' =
+  typeof TARO_APP_DATA_MODE !== 'undefined' && TARO_APP_DATA_MODE === 'remote' ? 'remote' : 'local-demo'
+
+const repository: PollRepository & IdentityRepository = dataMode === 'remote'
+  ? createRemoteRepository()
+  : createLocalRepository(deviceStorage)
+
+export const polls: PollRepository = repository
+export const identity = { getProfile: repository.getProfile, rename: repository.rename }
 
 export function isValidJoinCode(value: string): boolean {
   return /^\d{6}$/.test(value)
