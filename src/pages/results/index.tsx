@@ -1,0 +1,291 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { View, Text, Image, ScrollView, type CommonEvent } from "@tarojs/components"
+import Taro, { useLoad } from "@tarojs/taro"
+import { ScheduleButton, ScheduleHeader, ScheduleInput, ScheduleTextarea } from "../../components/schedule-ui"
+import { CandidateCalendar } from "../../components/candidate-calendar"
+import { backToHome, navigationMetrics } from "../../services/platform/navigation"
+import { polls } from "../../services/poll"
+import { DATE_NOTE_LIMIT, type DateAnswers, type DateNotes, type PollDetail } from "../../types/poll"
+import { buildCalendar, currentMonth, formatDateChip, shiftMonth, toggleDate, WEEKDAYS } from "../../utils/calendar"
+import { getRecommendations, nextAnswer, ownAnswers, ownNotes, resultMonths, sameAnswers, summarizeDates, previewPolicy, statusLabel, type ResultMode, type ResultFilter, type DateSummary } from "../../utils/results"
+import copyIcon from "../../assets/icons/copy-teal.svg"
+import editIcon from "../../assets/icons/edit-teal.svg"
+import editWhite from "../../assets/icons/edit-white.svg"
+import checkWhite from "../../assets/icons/check-white.svg"
+import checkGreen from "../../assets/icons/check-green.svg"
+import shareWhite from "../../assets/icons/share-white.svg"
+import shareTeal from "../../assets/icons/share-teal.svg"
+import warning from "../../assets/icons/warning-amber.svg"
+import left from "../../assets/icons/left-muted.svg"
+import right from "../../assets/icons/chevron-muted.svg"
+import "./index.css"
+
+const avatarColors = ["#008378", "#855300", "#924628", "#00685f", "#3d4947", "#15803d"]
+const filters: { key: ResultFilter; label: string }[] = [{ key: "all", label: "全部日期" }, { key: "free", label: "全员有空" }, { key: "tentative", label: "有人待定" }, { key: "busy", label: "有人不行" }, { key: "unanswered", label: "未回答" }]
+const toast = (title: string) => { void Taro.showToast({ title, icon: "none" }) }
+
+function DetailRows({ date }: { date: DateSummary }) {
+  return <View className="detail-rows">{date.rows.length === 0 ? <View className="body-copy">暂无标注</View> : date.rows.map(row => <View className="detail-row" key={row.status}><View className={"row-badge status-" + row.status}><View className={"tiny-dot dot-" + row.status} />{row.label}({row.count})</View><Text className="names">{row.names}</Text></View>)}</View>
+}
+function DateLabel({ date }: { date: DateSummary }) {
+  return <View className="date-label"><Text className="section-title">{date.label}</Text>{!!date.tag && <Text className="date-tag">{date.tag}</Text>}</View>
+}
+
+function datePopoverStyle(key: string, event: CommonEvent, metrics: ReturnType<typeof navigationMetrics>): CSSProperties {
+  let width = 375, height = 800, x = 187, y = 400, safeBottom = 0
+  try {
+    const info = Taro.getWindowInfo()
+    width = info.windowWidth; height = info.windowHeight
+    safeBottom = Math.max(0, height - (info.safeArea?.bottom ?? height))
+    const detail = event.detail as { x?: number; y?: number }
+    const pointer = event as CommonEvent & { changedTouches?: { clientX: number; clientY: number }[]; touches?: { clientX: number; clientY: number }[] }
+    const touch = pointer.changedTouches?.[0] ?? pointer.touches?.[0]
+    x = touch?.clientX ?? detail?.x ?? width / 2
+    y = touch?.clientY ?? detail?.y ?? height / 2
+  } catch { /* fallback viewport */ }
+  // The TRAE desktop preview uses a transformed phone frame, making fixed
+  // descendants relative to #app instead of the entire browser viewport.
+  if (Taro.getEnv() !== Taro.ENV_TYPE.WEAPP && typeof document !== "undefined") {
+    const cell = document.getElementById("date-" + key)?.getBoundingClientRect()
+    const frame = window.innerWidth >= 769 ? document.getElementById("app")?.getBoundingClientRect() : undefined
+    width = frame?.width || window.innerWidth; height = frame?.height || window.innerHeight
+    if (cell) { x = cell.left + cell.width / 2 - (frame?.left ?? 0); y = cell.top + cell.height / 2 - (frame?.top ?? 0) }
+  }
+  const cardWidth = Math.min(340, width - 24)
+  const cardLeft = Math.max(12, Math.min(x - cardWidth / 2, width - cardWidth - 12))
+  const topLimit = metrics.statusBarHeight + metrics.navHeight + 8
+  const bottomLimit = height - safeBottom - 72
+  const below = bottomLimit - y - 24, above = y - 24 - topLimit
+  const showBelow = below >= 200 || below >= above
+  const available = showBelow ? below : above
+  const px = (value: number) => Math.max(0, value) + "px"
+  return { left: px(cardLeft), width: px(cardWidth), ...(available < 160 ? { top: px(topLimit), maxHeight: px(bottomLimit - topLimit) } : showBelow ? { top: px(y + 24), maxHeight: px(below) } : { bottom: px(height - y + 24), maxHeight: px(above) }) }
+}
+
+export default function ResultsPage() {
+  const [id, setId] = useState("")
+  const [poll, setPoll] = useState<PollDetail | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [mode, setMode] = useState<ResultMode>("summary")
+  const [filter, setFilter] = useState<ResultFilter>("all")
+  const [draft, setDraft] = useState<DateAnswers>({})
+  const [draftNotes, setDraftNotes] = useState<DateNotes>({})
+  const [saving, setSaving] = useState(false)
+  const [leaveOpen, setLeaveOpen] = useState(false)
+  const [noteKey, setNoteKey] = useState("")
+  const [noteText, setNoteText] = useState("")
+  const [selected, setSelected] = useState("")
+  const [monthChoice, setMonthChoice] = useState("")
+  const [popover, setPopover] = useState<{ date: DateSummary; style: CSSProperties } | null>(null)
+  const [editOpen, setEditOpen] = useState(false)
+  const [editTitle, setEditTitle] = useState("")
+  const [editNote, setEditNote] = useState("")
+  const [editMonth, setEditMonth] = useState(currentMonth)
+  const [editAdded, setEditAdded] = useState<string[]>([])
+  const [editSaving, setEditSaving] = useState(false)
+  const voteLock = useRef(false), editLock = useRef(false)
+  const longPressKey = useRef("")
+  const scrollTarget = useRef<"top" | "recommendation" | "">("")
+  const [metrics] = useState(navigationMetrics)
+  // Compute committed statistics only when the actual poll changes. Draft
+  // clicks never rebuild the member aggregation or publish unsaved changes.
+  const summaries = useMemo(() => poll ? summarizeDates(poll) : [], [poll])
+  const recommendation = useMemo(() => getRecommendations(summaries), [summaries])
+  const months = useMemo(() => poll ? resultMonths(poll, summaries, mode, draft, draftNotes) : [], [poll, summaries, mode, draft, draftNotes])
+  const selectedDate = poll?.candidateDates.includes(selected) ? selected : recommendation.dates[0]?.key ?? poll?.candidateDates[0] ?? ""
+  const activeMonth = months.some(item => item.key === monthChoice) ? monthChoice : selectedDate.slice(0, 7)
+  const visibleMonths = months.length <= 3 ? months : months.filter(item => item.key === activeMonth)
+  const details = summaries.filter(date => filter === "all" || date.status === filter)
+  const dirty = !!poll && (!sameAnswers(ownAnswers(poll), draft) || !sameAnswers(ownNotes(poll), draftNotes))
+  const editDirty = editOpen && !!poll && (editTitle !== poll.title || editNote !== poll.note || editAdded.length > 0)
+  const noteChips = mode === "vote" ? (poll?.candidateDates ?? []).filter(key => draft[key] || draftNotes[key]).sort().map(key => ({ key, label: formatDateChip(key), status: draft[key] ?? "unanswered", hasNote: !!draftNotes[key] })) : []
+  const chosen = recommendation.dates.map(date => date.label).join("、")
+  const maxFree = recommendation.dates[0]?.free ?? 0, total = recommendation.dates[0]?.total ?? 0
+  const recommendationText = recommendation.kind === "all-free" ? chosen + " 全员 " + total + "/" + total + " 人均有空。" : recommendation.kind === "best-effort" ? chosen + " 有空 " + maxFree + "/" + total + " 人，供大家协商。" : poll?.submittedCount ? "暂无全员有空的日期，请结合标注情况协商时间。" : "暂无已提交的标注，邀请好友填写后即可查看推荐。"
+  const recommendationBadge = recommendation.kind === "all-free" ? recommendation.dates.length + " 天全员有空" : recommendation.kind === "best-effort" ? recommendation.dates.length + " 天推荐" : "暂无推荐"
+  const recommendationCopy = recommendation.dates.length ? [poll?.title, chosen, recommendation.kind === "all-free" ? "全员 " + total + "/" + total + " 人有空" : maxFree + "/" + total + " 人有空（推荐，非全员有空）"].join("\n") : ""
+  const spanLabel = months.length ? months[0].key.replace("-", ".") + (months.length > 1 ? " – " + months[months.length - 1].key.replace("-", ".") : "") : ""
+  const editCells = buildCalendar(editMonth.year, editMonth.month, editAdded).map(cell => ({ ...cell, locked: !!poll?.candidateDates.includes(cell.key) }))
+
+  async function reload(pollId: string) {
+    setLoading(true); setLoadError(false)
+    try {
+      const data = pollId ? await polls.getDetail(pollId) : null
+      setPoll(data); setDraft(data ? ownAnswers(data) : {}); setDraftNotes(data ? ownNotes(data) : {})
+    } catch { setLoadError(true) }
+    finally { setLoading(false) }
+  }
+  useLoad(options => { const key = options.id ?? ""; setId(key); void reload(key) })
+  useEffect(() => {
+    if (Taro.getEnv() !== Taro.ENV_TYPE.WEAPP) return
+    try {
+      if (dirty || editDirty) Taro.enableAlertBeforeUnload({ message: "尚有未保存的修改，确定返回？" })
+      else Taro.disableAlertBeforeUnload({})
+    } catch { /* older runtime */ }
+  }, [dirty, editDirty])
+  useEffect(() => {
+    const target = scrollTarget.current
+    if (!target) return
+    scrollTarget.current = ""
+    Taro.nextTick(() => {
+      if (target === "top") void Taro.pageScrollTo({ scrollTop: 0, duration: 0 })
+      else void Taro.pageScrollTo({ selector: "#recommendation-card", offsetTop: -(metrics.statusBarHeight + metrics.navHeight + 8), duration: 0 })
+    })
+  }, [mode, metrics])
+  // Taro H5's native longpress is touch-only. A desktop TRAE preview also
+  // needs mouse hold; use delegated pointer events only on the web.
+  useEffect(() => {
+    if (mode !== "vote" || Taro.getEnv() === Taro.ENV_TYPE.WEAPP || typeof document === "undefined") return
+    let timer: ReturnType<typeof setTimeout> | undefined, x = 0, y = 0
+    const cancel = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined }
+    const down = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || event.button !== 0) return
+      cancel(); longPressKey.current = ""
+      const cell = (event.target as Element | null)?.closest?.(".results-page .date-cell")
+      if (!cell?.id.startsWith("date-")) return
+      x = event.clientX; y = event.clientY
+      timer = setTimeout(() => openDateNote(cell.id.slice(5), true), 350)
+    }
+    const move = (event: PointerEvent) => { if (Math.abs(event.clientX - x) > 8 || Math.abs(event.clientY - y) > 8) cancel() }
+    document.addEventListener("pointerdown", down); document.addEventListener("pointermove", move)
+    document.addEventListener("pointerup", cancel); document.addEventListener("pointercancel", cancel)
+    return () => { cancel(); document.removeEventListener("pointerdown", down); document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", cancel); document.removeEventListener("pointercancel", cancel) }
+  }, [mode, poll, draftNotes, noteKey])
+  function pickDate(key: string) { setSelected(key); setMonthChoice(key.slice(0, 7)) }
+  function tapDate(key: string, event: CommonEvent) {
+    if (longPressKey.current === key) { longPressKey.current = ""; return }
+    if (!poll?.candidateDates.includes(key) || voteLock.current || noteKey) return
+    pickDate(key)
+    if (mode === "vote") {
+      setDraft(previous => ({ ...previous, [key]: nextAnswer(previous[key]) }))
+    } else {
+      const date = summaries.find(item => item.key === key)
+      if (date) setPopover({ date, style: datePopoverStyle(key, event, metrics) })
+    }
+  }
+  function openDateNote(key: string, fromLongPress = false) {
+    if (mode !== "vote" || voteLock.current || noteKey || !poll?.candidateDates.includes(key)) return
+    if (fromLongPress) longPressKey.current = key
+    setNoteKey(key); setNoteText(draftNotes[key] ?? "")
+  }
+  function inputDateNote(value: string) {
+    if (!noteKey || voteLock.current) return
+    const text = value.slice(0, DATE_NOTE_LIMIT); setNoteText(text)
+    setDraftNotes(previous => { const next = { ...previous }; if (text.trim()) next[noteKey] = text.trim(); else delete next[noteKey]; return next })
+  }
+  function closeDateNote() { setNoteKey(""); setNoteText("") }
+  function returnToSummary(data: PollDetail) {
+    setPoll(data); setDraft(ownAnswers(data)); setDraftNotes(ownNotes(data)); closeDateNote()
+    setMode("summary"); setFilter("all"); setLeaveOpen(false); longPressKey.current = ""; scrollTarget.current = "recommendation"
+  }
+  async function saveVote() {
+    if (!poll || voteLock.current) return
+    voteLock.current = true; setSaving(true); setLeaveOpen(false)
+    try {
+      const updated = dirty ? await polls.saveAnswers(poll.id, draft, draftNotes) : poll
+      returnToSummary(updated); toast("已返回统计")
+    } catch { toast("保存失败，标注已保留，请重试") }
+    finally { voteLock.current = false; setSaving(false) }
+  }
+  function primaryAction() {
+    if (!poll || voteLock.current) return
+    if (mode === "vote") { void saveVote(); return }
+    setMode("vote"); setDraft(ownAnswers(poll)); setDraftNotes(ownNotes(poll)); setFilter("all"); setPopover(null); longPressKey.current = ""; scrollTarget.current = "top"
+  }
+  async function goHome() {
+    if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
+      try { await new Promise<void>(resolve => Taro.disableAlertBeforeUnload({ complete: () => resolve() })) } catch { /* unsupported */ }
+    }
+    await backToHome()
+  }
+  function requestBack() {
+    if (voteLock.current || editLock.current) return
+    if (noteKey) { closeDateNote(); return }
+    if (popover) { setPopover(null); return }
+    if (editOpen) { void closeEdit(); return }
+    if (mode === "vote" && poll) { if (dirty) setLeaveOpen(true); else returnToSummary(poll); return }
+    void goHome()
+  }
+  async function copy(data: string) { if (!data) return; try { await Taro.setClipboardData({ data }) } catch { toast("复制失败，请重试") } }
+  async function sharePreview() {
+    const result = await Taro.showModal({ title: "本地分享演示", content: "当前统计表及标注仅保存在本机，尚不能邀请其他设备的好友填写。正式分享将在真实后端接入后验证。", confirmText: "复制编号" })
+    if (result.confirm && poll) void copy(poll.code)
+  }
+  function openEdit() {
+    if (!poll?.createdByMe || mode !== "summary" || voteLock.current) return
+    const first = poll.candidateDates[0]
+    setEditTitle(poll.title); setEditNote(poll.note); setEditAdded([])
+    setEditMonth(first ? { year: Number(first.slice(0, 4)), month: Number(first.slice(5, 7)) } : currentMonth()); setEditOpen(true)
+  }
+  async function closeEdit() {
+    if (editLock.current) return
+    if (editDirty) {
+      const result = await Taro.showModal({ title: "放弃修改？", content: "未保存的统计表修改将不会保留。", confirmText: "放弃修改" })
+      if (!result.confirm) return
+    }
+    setEditOpen(false)
+  }
+  async function saveEdit() {
+    if (!poll?.createdByMe || editLock.current) return
+    if (!editTitle.trim()) { toast("请填写统计表主题"); return }
+    editLock.current = true; setEditSaving(true)
+    try {
+      const updated = await polls.edit(poll.id, { title: editTitle, note: editNote, addedDates: editAdded })
+      setPoll(updated); setDraft(ownAnswers(updated)); setDraftNotes(ownNotes(updated)); setEditOpen(false)
+      void Taro.showToast({ title: "已保存修改", icon: "success" })
+    } catch { toast("修改失败，已保留输入，请重试") }
+    finally { editLock.current = false; setEditSaving(false) }
+  }
+  const actionText = saving ? "正在保存…" : mode === "vote" ? "完成并返回统计" : "去标注我的时间"
+  const actionIcon = mode === "vote" ? checkWhite : editWhite
+  return <View className="schedule-page results-page">
+    <ScheduleHeader title={mode === "vote" ? "标注我的时间" : "哪天有空统计表"} backLabel={mode === "vote" ? "返回统计" : "返回首页"} onBack={requestBack} />
+    {loading || loadError || !poll ? <View className="state-page"><Text>{loading ? "正在加载…" : loadError ? "加载失败" : "未找到统计表"}</Text>{loadError && <ScheduleButton className="primary-button" onClick={() => { void reload(id) }}>重试</ScheduleButton>}{!loading && <ScheduleButton className="secondary-button" onClick={requestBack}>返回首页</ScheduleButton>}</View> : <>
+      <View className="results-main">
+        {mode === "summary" && <>
+          <View className="overview">
+            <View className="title-row"><Text className="poll-title serif">{poll.title}</Text><Text className="demo-tag">{poll.isDemo ? "演示数据" : "本地记录"}</Text></View>
+            <Text className="byline">由 <Text className="creator">{poll.creator}</Text> 发起 · <Text className="mono">{poll.submittedCount}</Text> 人已填写</Text>
+            {!!poll.note && <Text className="note">备注：{poll.note}</Text>}
+            <View className="code-row"><Text className="code-chip mono">编号 {poll.code}</Text><View className="copy-chip" aria-role="button" onClick={() => { void copy(poll.code) }}><Image className="tiny-icon" src={copyIcon} mode="aspectFit" />复制</View></View>
+            {previewPolicy.showMemberAnswers && poll.members.length > 0 && <ScrollView className="members-scroll" scrollX showScrollbar={false}><View className="members-list">{poll.members.map((member, i) => <View className="member-chip" key={member.id}><View className="member-avatar" style={{ background: avatarColors[i % avatarColors.length] }}>{member.name.slice(0, 1)}</View><Text>{member.name}</Text></View>)}</View></ScrollView>}
+            {poll.createdByMe && <View className="wide-action edit-action" aria-role="button" onClick={openEdit}><Image className="icon" src={editIcon} mode="aspectFit" />编辑统计表 · 修改备注或新增日期</View>}
+            <View className="wide-action share-action" aria-role="button" onClick={() => { void sharePreview() }}><Image className="icon" src={shareWhite} mode="aspectFit" />转发到微信群 · 邀请好友填写</View>
+          </View>
+          <View id="recommendation-card" className="sheet recommendation">
+            <View className="recommendation-heading"><View className="recommendation-title"><Image className="icon" src={checkGreen} mode="aspectFit" /><Text>最佳推荐日期</Text></View><Text className={"recommendation-badge mono status-" + (recommendation.kind === "all-free" ? "free" : recommendation.kind === "best-effort" ? "tentative" : "unanswered")}>{recommendationBadge}</Text></View>
+            <Text className="body-copy">{recommendationText}</Text><View className="recommendation-footer"><Text>点击下方日期可查看成员详情</Text>{!!recommendationCopy && <View className="link-action" aria-role="button" onClick={() => { void copy(recommendationCopy) }}><Image className="tiny-icon" src={copyIcon} mode="aspectFit" />复制推荐</View>}</View>
+          </View>
+        </>}
+        <View id="vote-entry" className={"vote-entry " + (mode === "vote" ? "vote-entry-active" : "")}><ScheduleButton className="primary-button vote-main" onClick={primaryAction} disabled={saving}><Image className="icon" src={actionIcon} mode="aspectFit" />{actionText}</ScheduleButton></View>
+        <View id="calendar-card" className={"sheet calendar-card " + (mode === "vote" ? "calendar-vote" : "")}>
+          <View className="calendar-heading"><Text className="calendar-title serif">{mode === "vote" ? "我的日历" : "投票日历"}</Text><Text className="span-badge mono">{spanLabel}</Text></View>
+          {mode === "vote" && <View className="vote-instructions"><View className="vote-instruction-heading"><Text className="body-copy">点选日期切换可用状态</Text><View className="link-action" aria-role="button" onClick={() => { if (!voteLock.current) { setDraft({}); setDraftNotes({}) } }}>清空重标</View></View><Text className="small-text">有空 → 待定 → 不行，循环切换；长按日期添加备注</Text><Text className={"small-text " + (dirty ? "unsaved-hint" : "")}>{dirty ? "标注尚未保存，点击「完成并返回统计」提交。" : "未点击的日期保持原有标注；空白表示未标注。"}</Text></View>}
+          {months.length > 3 && <ScrollView className="months-scroll" scrollX showScrollbar={false}><View className="month-tabs">{months.map(month => <View key={month.key} className={"month-tab " + (month.key === activeMonth ? "month-active" : "")} aria-role="button" onClick={() => setMonthChoice(month.key)}>{month.title}</View>)}</View></ScrollView>}
+          <View className="legend-bar">{(["free", "tentative", "busy"] as const).map((status, i) => <View className="legend-item" key={status}><View className={"dot dot-" + status} />{(mode === "vote" ? ["我有空", "我待定", "我不行"] : ["全员有空", "有人待定", "有人不行"])[i]}</View>)}</View>
+          <View className="weekday-grid">{WEEKDAYS.map(day => <Text className="weekday" key={day}>{day}</Text>)}</View>
+          {visibleMonths.map(month => <View className="month-block" key={month.key}>
+            <View className="month-heading"><Text className="section-title">{month.title}</Text><Text className="small-text mono">{month.count} 天可选</Text></View>
+            <View className="date-grid">{month.cells.map(cell => cell.empty ? <View key={cell.key} className="cell-empty" /> : !cell.candidate ? <View key={cell.key} className="cell-disabled mono">{cell.day}</View> : <View key={cell.key} id={"date-" + cell.key} className={"date-cell status-" + cell.status + (selectedDate === cell.key ? " cell-selected" : "")} aria-role="button" aria-label={cell.label + " " + cell.subLabel + (cell.hasNote ? " 有备注" : "")} onTouchStart={() => { longPressKey.current = "" }} onClick={event => tapDate(cell.key, event)} onLongPress={() => openDateNote(cell.key, true)} hoverClass="pressed">{cell.hasNote && <Image className="cell-note-icon" src={editIcon} mode="aspectFit" />}<Text className="cell-number mono">{cell.day}</Text><View className="cell-sub"><View className={"tiny-dot dot-" + cell.status} /><Text className="mono">{cell.subLabel}</Text></View></View>)}</View>
+          </View>)}
+          {mode === "vote" && <View className="note-chip-section"><Text className="field-label">已标注／备注日期 · 点击小笔编辑备注</Text>{!noteChips.length ? <Text className="small-text">标注日期后将在这里显示</Text> : <View className="note-chip-list">{noteChips.map(item => <View key={item.key} className={"note-chip status-" + item.status + (item.hasNote ? " note-chip-filled" : "")} aria-role="button" aria-label={item.label + " " + statusLabel[item.status] + (item.hasNote ? " 编辑备注" : " 添加备注")} onClick={() => openDateNote(item.key)}><View className={"tiny-dot dot-" + item.status} /><Text>{item.label}</Text><Image className="note-chip-pen" src={editIcon} mode="aspectFit" /></View>)}</View>}</View>}
+        </View>
+        {mode === "summary" && <View className="details-section"><View className="details-heading"><Text className="section-title">每个日期的详情</Text><Text className="small-text mono">共 {details.length} 天</Text></View>
+          <ScrollView className="filters-scroll" scrollX showScrollbar={false}><View className="filters">{filters.map(item => <View key={item.key} className={"filter " + (item.key === filter ? "filter-selected" : "")} aria-role="button" onClick={() => setFilter(item.key)}>{item.key !== "all" && <View className={"tiny-dot dot-" + item.key} />}{item.label}</View>)}</View></ScrollView>
+          {!details.length && <View className="empty-details">暂无符合筛选条件的日期</View>}
+          {details.map(date => <View key={date.key} id={"detail-" + date.key} className={"sheet date-detail " + (date.key === selectedDate ? "detail-selected" : "")} aria-role="button" onClick={() => pickDate(date.key)}><View className="detail-heading"><DateLabel date={date} /><Text className={"detail-badge status-" + date.status}>{date.badge}</Text></View><DetailRows date={date} /></View>)}
+        </View>}
+      </View>
+      <View className={"bottom-action " + (mode === "vote" ? "bottom-vote" : "")}>{mode === "summary" && <View className="secondary-button footer-share" aria-role="button" onClick={() => { void sharePreview() }}><Image className="icon" src={shareTeal} mode="aspectFit" />分享到微信群</View>}<ScheduleButton className="primary-button footer-primary" disabled={saving} onClick={primaryAction}><Image className="icon" src={actionIcon} mode="aspectFit" />{actionText}</ScheduleButton></View>
+    </>}
+    {mode === "summary" && popover && <View className="date-popover-layer"><View className="date-popover-backdrop" onClick={() => setPopover(null)} catchMove /><View className="date-popover-card" style={popover.style} onClick={e => e.stopPropagation()}><View className="popover-heading"><DateLabel date={popover.date} /></View><Text className={"popover-summary status-" + popover.date.status}>{popover.date.badge}</Text><DetailRows date={popover.date} /></View></View>}
+    {mode === "vote" && !!noteKey && <View className="note-popover-layer"><View className="note-popover-backdrop" onClick={closeDateNote} catchMove /><View className="note-popover-card" onClick={e => e.stopPropagation()}><Text className="section-title">{formatDateChip(noteKey)} · 备注</Text><ScheduleTextarea className="date-note-input" value={noteText} maxlength={DATE_NOTE_LIMIT} placeholder="例如：晚上7点后有空" onInput={e => inputDateNote(e.detail.value)} cursorSpacing={16} showConfirmBar={false} />{!draft[noteKey] && <Text className="small-text">此日尚未标注，备注不会改变可用状态。</Text>}<View className="note-popover-footer"><Text>点击窗外暂存，完成标注时提交</Text><Text className="mono">{noteText.length}/{DATE_NOTE_LIMIT}</Text></View></View></View>}
+    {leaveOpen && <View className="modal-backdrop" onClick={() => setLeaveOpen(false)}><View className="modal-card" onClick={e => e.stopPropagation()}><View className="leave-heading"><View className="warning-icon"><Image className="icon" src={warning} mode="aspectFit" /></View><View className="leave-text"><Text className="section-title">有未保存的日程标注</Text><Text className="body-copy">返回统计前，要保存本次标注吗？放弃将恢复上次保存的标注。</Text></View></View><ScheduleButton className="primary-button" disabled={saving} onClick={() => { void saveVote() }}>保存并返回</ScheduleButton><View className="leave-secondary"><View className="discard-button" aria-role="button" onClick={() => { if (poll && !voteLock.current) returnToSummary(poll) }}>放弃并返回</View><View className="stay-button" aria-role="button" onClick={() => setLeaveOpen(false)}>继续标注</View></View></View></View>}
+    {editOpen && <View className="modal-backdrop" onClick={() => { void closeEdit() }}><View className="modal-card edit-modal" onClick={e => e.stopPropagation()}><View className="modal-title-row"><Text className="section-title">编辑统计表</Text><View className="modal-close" aria-role="button" onClick={() => { void closeEdit() }}>×</View></View>
+      <ScrollView scrollY className="edit-scroll"><View className="edit-body"><View className="field"><Text className="field-label">活动或会议主题</Text><ScheduleInput className="form-input" value={editTitle} maxlength={32} placeholder="请输入统计表主题" disabled={editSaving} onInput={e => setEditTitle(e.detail.value.slice(0, 32))} /></View><View className="field"><Text className="field-label">补充说明（选填）</Text><ScheduleInput className="form-input" value={editNote} maxlength={60} placeholder="时间段、地点偏好或提醒事项" disabled={editSaving} onInput={e => setEditNote(e.detail.value.slice(0, 60))} /></View>
+        <View className="edit-heading"><View><Text className="section-title">新增候选日期</Text><Text className="field-label">已有候选日期不可取消</Text></View><Text className="span-badge mono">新增 {editAdded.length} 天</Text></View><View className="month-navigation"><View className="round-button" aria-role="button" onClick={() => setEditMonth(prev => shiftMonth(prev.year, prev.month, -1))}><Image className="icon" src={left} mode="aspectFit" /></View><Text className="section-title">{editMonth.year}年{editMonth.month}月</Text><View className="round-button" aria-role="button" onClick={() => setEditMonth(prev => shiftMonth(prev.year, prev.month, 1))}><Image className="icon" src={right} mode="aspectFit" /></View></View>
+        <CandidateCalendar cells={editCells} disabled={editSaving} onToggle={key => { if (!editLock.current && !poll?.candidateDates.includes(key)) setEditAdded(previous => toggleDate(previous, key)) }} /><Text className="field-label">灰色为已有日期，深绿色为本次新增。</Text>
+      </View></ScrollView><View className="leave-secondary"><View className="stay-button" aria-role="button" onClick={() => { void closeEdit() }}>取消</View><ScheduleButton className="primary-button edit-submit" disabled={editSaving} onClick={() => { void saveEdit() }}>{editSaving ? "保存中…" : "保存修改"}</ScheduleButton></View></View></View>}
+  </View>
+}

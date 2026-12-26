@@ -1,0 +1,45 @@
+/* The existing native 750rpx design grid maps to Taro's designWidth: 750.
+   The px transformer handles both WeApp and H5; avoid raw rpx in shared CSS. */
+page, body { background: #f5faf8; }
+.schedule-page {
+  --primary: #00685f;
+  --surface: #f5faf8;
+  --surface-low: #f0f5f2;
+  --surface-container: #eaefed;
+  --ink: #171d1c;
+  --muted: #3d4947;
+  --outline: #bcc9c6;
+  --free: #15803d;
+  --free-bg: #dcfce7;
+  --free-ink: #14532d;
+  --tentative: #b45309;
+  --tentative-bg: #fef3c7;
+  --tentative-ink: #78350f;
+  --busy: #dc2626;
+  --busy-bg: #fee2e2;
+  --share: #fea619;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 28px;
+  line-height: 1.5;
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+.schedule-page view, .schedule-page text, .schedule-page button, .schedule-page input, .schedule-page image { box-sizing: border-box; }
+.schedule-page view, .schedule-page text, .schedule-page button, .schedule-page input, .schedule-page image { box-sizing: border-box; }
+.schedule-page button { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; }
+.schedule-page button::after { border: 0; }
+.schedule-page button[size="mini"] { width: auto; min-width: 0 !important; max-width: 100%; margin: 0; }
+.schedule-page .mono { font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.schedule-page .serif { font-family: "Noto Serif SC", "Songti SC", SimSun, serif; font-weight: 700; }
+.schedule-page .primary-button, .schedule-page .secondary-button, .schedule-page button.primary-button[size="mini"], .schedule-page button.secondary-button[size="mini"] { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 88px; border-radius: 999px; padding: 12px 30px; font-size: 27px; font-weight: 500; line-height: 1.5; }
+.schedule-page .primary-button, .schedule-page button.primary-button[size="mini"] { color: white; background: var(--primary); }
+.schedule-page .secondary-button, .schedule-page button.secondary-button[size="mini"] { color: var(--primary); background: white; border: 1px solid var(--outline); }
+.schedule-page .icon { width: 36px; height: 36px; flex-shrink: 0; display: block; }
+.schedule-page .icon-small { width: 30px; height: 30px; }
+
+/* TRAE H5 preset resets all button padding with !important; preserve the
+   migrated dimensions for our controls without changing the template. */
+.schedule-page .primary-button, .schedule-page .secondary-button { padding: 12px 30px !important; }
+.schedule-page .primary-button[disabled], .schedule-page .secondary-button[disabled] { opacity: .6; }

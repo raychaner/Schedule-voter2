@@ -1,0 +1,487 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const Module = require('node:module')
+const ts = require('typescript')
+const { taroStorage } = require('./storage-stub.cjs')
+
+// Exercise actual React page callbacks with a lightweight hook harness and a
+// Taro API test double; this is not a browser or WeChat rendering test.
+let active
+const reactHooks = {
+  useState(initial) {
+    const h = active, i = h.cursor++
+    if (!(i in h.slots)) h.slots[i] = typeof initial === 'function' ? initial() : initial
+    return [h.slots[i], value => { h.slots[i] = typeof value === 'function' ? value(h.slots[i]) : value }]
+  },
+  useRef(initial) {
+    const h = active, i = h.cursor++
+    if (!(i in h.slots)) h.slots[i] = { current: initial }
+    return h.slots[i]
+  },
+  useEffect() { active.cursor++ },
+  useMemo(factory) { active.cursor++; return factory() },
+}
+const notices = [], routes = []
+let failRedirect = false, failNavigate = false
+const taro = {
+  ...taroStorage, ENV_TYPE: { WEAPP: 'WEAPP', WEB: 'WEB' },
+  getEnv: () => 'WEB',
+  showToast: async o => { notices.push(o.title) },
+  navigateTo: async o => { routes.push(o.url); if (failNavigate) throw Error("navigation failed") },
+  redirectTo: async o => { routes.push(o.url); if (failRedirect) throw Error('navigation failed') },
+  navigateBack: async () => {},
+  reLaunch: async () => {},
+  showModal: async () => ({ confirm: true }),
+  getWindowInfo: () => ({ windowWidth: 375, windowHeight: 800 }),
+}
+const originalLoad = Module._load
+Module._load = function (id, ...args) {
+  if (id === 'react') return reactHooks
+  if (id === '@tarojs/components') return { View: 'View', Text: 'Text', Image: 'Image', Button: 'Button', Input: 'Input', ScrollView: 'ScrollView', Textarea: 'Textarea' }
+  if (id === '@tarojs/taro') return { __esModule: true, default: taro, useDidShow(fn) { active.onShow = fn }, useLoad(fn) { active.onLoad = fn } }
+  if (id === 'react/jsx-runtime') {
+    const element = (type, props, key) => ({ type, props, key })
+    return { jsx: element, jsxs: element }
+  }
+  return originalLoad.call(this, id, ...args)
+}
+for (const ext of ['.ts', '.tsx']) require.extensions[ext] = (module, filename) => {
+  const { outputText } = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
+  })
+  module._compile(outputText, filename)
+}
+require.extensions['.css'] = m => { m.exports = '' }
+require.extensions['.svg'] = (m, filename) => { m.exports = { default: filename } }
+
+const Home = require('../src/pages/home/index.tsx').default
+const Create = require('../src/pages/create/index.tsx').default
+const Results = require('../src/pages/results/index.tsx').default
+const { polls, identity, dataMode, isValidJoinCode } = require('../src/services/poll.ts')
+Module._load = originalLoad
+
+function mount(page) {
+  const h = { slots: [], cursor: 0, render() { active = h; h.cursor = 0; h.tree = page(); active = null; return h.tree } }
+  h.render()
+  return h
+}
+function walk(node, predicate) {
+  if (!node || typeof node !== 'object') return undefined
+  if (Array.isArray(node)) { for (const child of node) { const match = walk(child, predicate); if (match) return match } return undefined }
+  if (node.props && predicate(node)) return node
+  return walk(node.props?.children, predicate)
+}
+function find(h, cls) {
+  const node = walk(h.render(), n => (n.props.className || '').split(' ').includes(cls))
+  assert.ok(node, 'missing ' + cls); return node
+}
+function click(h, cls) { return find(h, cls).props.onClick() }
+function input(h, cls, value) { find(h, cls).props.onInput({ detail: { value } }) }
+function tick() { return new Promise(resolve => setImmediate(resolve)) }
+
+test('Taro home loads demo records, validates join code and persists nickname', async () => {
+  const h = mount(Home)
+  h.onShow(); await tick()
+  assert.ok(walk(h.render(), n => n.type?.name === 'PollCard' && n.props.poll.code === '284910'))
+  click(h, 'join-button')
+  input(h, 'code-input', 'abc123')
+  click(h, 'confirm-button'); await tick()
+  assert.match(find(h, 'join-error').props.children, /6 位/)
+  input(h, 'code-input', '000000')
+  click(h, 'confirm-button'); await tick()
+  assert.match(find(h, 'join-error').props.children, /未找到/)
+  input(h, 'code-input', '284910')
+  click(h, 'confirm-button'); await tick()
+  assert.match(routes.at(-1), /demo-284910/)
+  assert.equal(walk(h.render(), n => n.props.className === 'join-modal'), undefined)
+  const tab = walk(h.tree, n => n.props.className?.startsWith('tab ') && n.props.children?.some?.(x => x.props?.children === '我的'))
+  assert.ok(tab); tab.props.onClick()
+  click(h, 'profile-row')
+  input(h, 'nickname-input', '  测试昵称  ')
+  click(h, 'confirm-button'); await tick()
+  assert.equal((await identity.getProfile()).nickname, '测试昵称')
+  assert.equal(find(h, 'profile-name').props.children, '测试昵称')
+})
+
+test('Taro create validates required fields, retains draft on failure and retries redirect without duplicate', async () => {
+  const h = mount(Create)
+  click(h, 'primary-button'); await tick()
+  assert.match(notices.at(-1), /主题/)
+  const title = walk(h.render(), n => n.props.className === 'form-input' && n.props.maxlength === 32)
+  title.props.onInput({ detail: { value: '测试跨年活动' } })
+  const note = walk(h.render(), n => n.props.className === 'form-input' && n.props.maxlength === 60)
+  note.props.onInput({ detail: { value: '测试备注' } })
+  const calendar = walk(h.render(), n => n.type?.name === 'CandidateCalendar')
+  calendar.props.onToggle('2026-12-31')
+  calendar.props.onToggle('2027-01-01')
+  const header = walk(h.render(), n => n.type?.name === 'ScheduleHeader')
+  header.props.onBack()
+  assert.ok(find(h, 'leave-heading'))
+  click(h, 'stay-button')
+  const base = (await polls.list()).length
+  const create = polls.create
+  polls.create = async () => { throw Error('write failed') }
+  try { click(h, 'primary-button'); await tick() } finally { polls.create = create }
+  assert.match(notices.at(-1), /生成失败/)
+  assert.equal(walk(h.render(), n => n.props.className === 'form-input' && n.props.maxlength === 32).props.value, '测试跨年活动')
+  failRedirect = true
+  const button = find(h, 'primary-button')
+  button.props.onClick(); button.props.onClick(); await tick()
+  assert.equal((await polls.list()).length, base + 1)
+  assert.match(notices.at(-1), /已生成/)
+  const first = routes.at(-1)
+  failRedirect = false
+  click(h, 'primary-button'); await tick()
+  assert.equal(routes.at(-1), first)
+  assert.equal((await polls.list()).length, base + 1)
+  const poll = await polls.getDetail(decodeURIComponent(first.split('id=')[1]))
+  assert.deepEqual(poll.candidateDates, ['2026-12-31', '2027-01-01'])
+  assert.equal(poll.note, '测试备注')
+})
+
+test('Taro results preserves independent drafts, long press cannot rotate status, note-only date stays unanswered, failed save retains draft', async () => {
+  const created = await polls.create({ title: '备注测试', note: '活动整体备注', candidateDates: ['2026-12-31', '2027-01-01'] })
+  const h = mount(Results)
+  h.onLoad({ id: created.id }); await tick()
+  assert.ok(find(h, 'recommendation'))
+  const date = key => walk(h.render(), node => node.props.id === 'date-' + key)
+  // Summary opens date detail without changing the stored answer.
+  date('2026-12-31').props.onClick({ detail: { x: 200, y: 350 } })
+  assert.ok(find(h, 'date-popover-card'))
+  click(h, 'date-popover-backdrop')
+  click(h, 'vote-main')
+  const first = date('2026-12-31')
+  first.props.onTouchStart(); first.props.onClick({})
+  assert.match(date('2026-12-31').props.className, /status-free/)
+  const second = date('2027-01-01')
+  second.props.onTouchStart(); second.props.onLongPress(); second.props.onClick({})
+  assert.match(date('2027-01-01').props.className, /status-unanswered/)
+  input(h, 'date-note-input', '晚上7点后有空'.repeat(15))
+  assert.equal(find(h, 'date-note-input').props.value.length, 60)
+  click(h, 'note-popover-backdrop')
+  assert.match(date('2027-01-01').props.className, /status-unanswered/)
+  assert.equal((await polls.getDetail(created.id)).submittedCount, 0)
+  const header = walk(h.render(), n => n.type?.name === 'ScheduleHeader')
+  header.props.onBack()
+  assert.ok(find(h, 'leave-heading'))
+  click(h, 'stay-button')
+  const save = polls.saveAnswers
+  polls.saveAnswers = async () => { throw Error('simulated write failure') }
+  try { click(h, 'vote-main'); await tick() } finally { polls.saveAnswers = save }
+  assert.match(notices.at(-1), /保存失败/)
+  assert.ok(find(h, 'note-chip-filled'))
+  click(h, 'vote-main'); await tick()
+  assert.ok(find(h, 'recommendation'))
+  const persisted = await polls.getDetail(created.id)
+  const me = persisted.members.find(member => member.isMe)
+  assert.deepEqual(me.answers, { '2026-12-31': 'free' })
+  assert.equal(me.notes['2027-01-01'].length, 60)
+  assert.equal(persisted.note, '活动整体备注')
+  assert.equal(persisted.allFreeDays, 1)
+  click(h, 'vote-main')
+  date('2026-12-31').props.onTouchStart(); date('2026-12-31').props.onClick({})
+  assert.match(date('2026-12-31').props.className, /status-tentative/)
+  walk(h.render(), n => n.type?.name === 'ScheduleHeader').props.onBack()
+  click(h, 'discard-button')
+  assert.match(date('2026-12-31').props.className, /status-free/)
+})
+
+test('Taro results owner editor locks existing dates, adds candidate and leaves original answers intact', async () => {
+  const created = await polls.create({ title: '旧主题', note: '旧活动备注', candidateDates: ['2026-12-31'] })
+  await polls.saveAnswers(created.id, { '2026-12-31': 'free' }, {'2026-12-31': '个人备注'})
+  const h = mount(Results); h.onLoad({ id: created.id }); await tick()
+  click(h, 'edit-action')
+  const title = walk(h.render(), n => n.props.className === 'form-input' && n.props.maxlength === 32)
+  title.props.onInput({ detail: { value: '新主题' } })
+  const calendar = walk(h.render(), n => n.type?.name === 'CandidateCalendar')
+  assert.equal(calendar.props.cells.find(cell => cell.key === '2026-12-31').locked, true)
+  calendar.props.onToggle('2026-12-31')
+  calendar.props.onToggle('2026-12-30')
+  click(h, 'edit-submit'); await tick()
+  const updated = await polls.getDetail(created.id)
+  assert.equal(updated.title, '新主题')
+  assert.deepEqual(updated.candidateDates, ['2026-12-30', '2026-12-31'])
+  assert.deepEqual(updated.members.find(m => m.isMe).notes, {'2026-12-31': '个人备注'})
+  assert.deepEqual(updated.members.find(m => m.isMe).answers, {'2026-12-31': 'free'})
+  assert.equal(updated.allFreeDays, 1)
+})
+
+const { summarizeDates, getRecommendations, resultMonths } = require('../src/utils/results.ts')
+test('Taro fixture summaries are computed from real fixture answers and match the Stitch reference', async () => {
+  const poll = await polls.getDetail('demo-284910')
+  const details = summarizeDates(poll)
+  assert.equal(details.length, 8)
+  assert.deepEqual(getRecommendations(details).dates.map(date => date.key), ['2027-01-01', '2027-01-03'])
+  assert.equal(details.find(date => date.key === '2027-01-04').busy, 3)
+  assert.equal(details.find(date => date.key === '2026-12-31').tentative, 1)
+  assert.equal(details[0].rows.find(row => row.status === 'tentative').names, '苏菲')
+  assert.equal(details.find(date => date.key === '2027-01-02').rows.find(row => row.status === 'tentative').names, '周周')
+  assert.ok(poll.members.every(member => !Object.hasOwn(member, 'notes')))
+  assert.ok(poll.note.length > 0)
+  const months = resultMonths(poll, details, 'summary', {})
+  assert.equal(months.length, 2)
+  assert.deepEqual(months.map(month => month.count), [1, 7])
+  assert.equal(months[0].cells[0].key, '2026-12-20')
+  assert.equal(months[1].cells.filter(cell => cell.candidate).length, 7)
+})
+
+test('Taro submitted scope treats unanswered independently and ranks non-unanimous ties by free and tentative', async () => {
+  const base = await polls.getDetail('demo-284910')
+  const keys = ['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04', '2027-01-05']
+  const poll = { ...base, candidateDates: keys, members: [
+    { id: 'a', name: '甲', isMe: false, submitted: true, answers: { [keys[0]]: 'free', [keys[1]]: 'free', [keys[2]]: 'free', [keys[3]]: 'busy' } },
+    { id: 'b', name: '乙', isMe: true, submitted: true, answers: { [keys[1]]: 'tentative', [keys[2]]: 'tentative', [keys[3]]: 'busy' } },
+    { id: 'c', name: '丙', isMe: false, submitted: false, answers: {} },
+  ] }
+  const details = summarizeDates(poll)
+  assert.equal(details[0].status, 'unanswered')
+  assert.equal(details[0].unanswered, 1)
+  assert.equal(details[0].total, 2)
+  assert.equal(details[4].status, 'unanswered')
+  assert.deepEqual(getRecommendations(details).dates.map(date => date.key), [keys[1], keys[2]])
+  poll.members[1].answers[keys[0]] = 'free'
+  assert.equal(getRecommendations(summarizeDates(poll)).kind, 'all-free')
+  assert.equal(summarizeDates(poll)[0].status, 'free')
+  assert.equal(summarizeDates({ ...poll, members: [] })[0].status, 'unanswered')
+  assert.equal(getRecommendations(summarizeDates({ ...poll, members: [] })).kind, 'none')
+})
+
+
+const { profileCounts } = require('../src/utils/home.ts')
+const { buildCalendar, monthDays, shiftMonth, applyMonthShortcut, shortcutState, toggleDate, selectedDateChips, candidateRange, isDateKey } = require('../src/utils/calendar.ts')
+const { validateCreatePoll } = require('../src/utils/create.ts')
+const { ownAnswers, ownNotes } = require('../src/utils/results.ts')
+
+const { createLocalRepository } = require('../src/services/local/repository.ts')
+function freshRepository() { let value; return createLocalRepository({ read: () => structuredClone(value), write: next => { value = structuredClone(next) } }) }
+test('home demo lists four independent polls with no scheduling state', async () => {
+  const local = freshRepository()
+  const items = await local.list()
+  assert.equal(dataMode, 'local-demo')
+  assert.deepEqual(profileCounts(items), { created: 1, joined: 3 })
+  assert.deepEqual(items.map(item => item.code), ['284910', '613045', '409218', '752831'])
+  assert.ok(items.every(item => !('status' in item) && !('finalizedLabel' in item)))
+  items[0].previews[0].freeCount = 0
+  assert.equal((await local.list())[0].previews[0].freeCount, 6)
+})
+
+test('six-digit codes remain strings with leading zeros and exact matches', async () => {
+  const local = freshRepository()
+  for (const code of ['284910', '000001']) assert.equal(isValidJoinCode(code), true)
+  for (const code of ['', '12345', '1234567', '12a456', ' 284910']) assert.equal(isValidJoinCode(code), false)
+  assert.equal((await local.findByCode('284910')).id, 'demo-284910')
+  assert.equal(await local.findByCode('999999'), null)
+  assert.equal((await local.findById('demo-613045')).code, '613045')
+})
+
+test('calendar handles leap years, correct weekday offsets and December/January rollover', () => {
+  assert.equal(monthDays(2024, 2).length, 29)
+  assert.equal(monthDays(2100, 2).length, 28)
+  assert.equal(isDateKey('2026-02-29'), false)
+  assert.equal(isDateKey('2024-02-29'), true)
+  assert.deepEqual(shiftMonth(2026, 12, 1), { year: 2027, month: 1 })
+  assert.deepEqual(shiftMonth(2027, 1, -1), { year: 2026, month: 12 })
+  const cells = buildCalendar(2026, 12, ['2026-12-01'])
+  assert.equal(cells.filter(cell => cell.empty).length, 2)
+  assert.equal(cells[2].day, 1)
+  assert.equal(cells[2].selected, true)
+  assert.equal(cells[2].label, '2026年12月1日 周二')
+})
+
+test('month shortcuts toggle only the displayed month, keep past and cross-year picks', () => {
+  const prior = ['2025-12-31', '2027-01-03']
+  const weekends = applyMonthShortcut(2026, 12, prior, 'weekends')
+  assert.equal(weekends.length, prior.length + 8)
+  assert.equal(shortcutState(2026, 12, weekends).weekends, true)
+  assert.deepEqual(applyMonthShortcut(2026, 12, weekends, 'weekends'), prior)
+  const workdays = applyMonthShortcut(2026, 12, weekends, 'workdays')
+  assert.equal(shortcutState(2026, 12, workdays).all, true)
+  assert.deepEqual(applyMonthShortcut(2026, 12, workdays, 'workdays'), weekends)
+  assert.deepEqual(applyMonthShortcut(2026, 12, workdays, 'all'), prior)
+  assert.deepEqual(applyMonthShortcut(2026, 12, workdays, 'clear'), prior)
+  assert.equal(applyMonthShortcut(2026, 12, prior, 'all').length, 33)
+  assert.deepEqual(toggleDate(prior, '2025-12-31'), ['2027-01-03'])
+  assert.match(selectedDateChips(prior, 2027)[0].label, /2025年/)
+  assert.equal(candidateRange(prior), '2025年12月31日 – 2027年1月3日')
+})
+
+test('creation validates required fields, creates unique six-digit codes and exposes real local records', async () => {
+  assert.match(validateCreatePoll({ title: '   ', note: '', candidateDates: [] }), /主题/)
+  assert.match(validateCreatePoll({ title: '测试', note: '', candidateDates: [] }), /至少/)
+  assert.match(validateCreatePoll({ title: '测试', note: '', candidateDates: ['2026-02-31'] }), /无效/)
+  const before = await polls.list()
+  const originalRandom = Math.random
+  // Force the first proposal to collide with a fixture, then with the new poll.
+  Math.random = () => (284910 - 100000 + 0.1) / 900000
+  try {
+    const input = { title: '  新建测试  ', note: '备注', candidateDates: ['2027-01-01', '2026-12-31', '2027-01-01'] }
+    const first = await polls.create(input)
+    const second = await polls.create(input)
+    assert.ok(isValidJoinCode(first.code))
+    assert.ok(isValidJoinCode(second.code))
+    assert.notEqual(first.code, '284910')
+    assert.notEqual(first.code, second.code)
+    assert.notEqual(first.id, second.id)
+    assert.equal(first.title, '新建测试')
+    assert.deepEqual(first.candidateDates, ['2026-12-31', '2027-01-01'])
+    assert.equal(first.submittedCount, 0)
+    assert.equal(first.allFreeDays, 0)
+    assert.equal((await polls.findByCode(first.code)).id, first.id)
+    assert.equal((await polls.findById(second.id)).note, '备注')
+    assert.equal((await polls.list()).length, before.length + 2)
+    first.candidateDates.push('2027-01-02')
+    assert.equal((await polls.findById(first.id)).candidateDates.length, 2)
+  } finally { Math.random = originalRandom }
+})
+
+test('one answer per identity, append-only editor and cross-month rendering', async () => {
+  const current = await polls.create({ title: '新活动', note: '', candidateDates: ['2026-12-31', '2027-01-02'] })
+  const initial = await polls.getDetail(current.id)
+  assert.equal(initial.submittedCount, 0)
+  const saved = await polls.saveAnswers(current.id, { '2026-12-31': 'free' })
+  assert.equal(saved.submittedCount, 1)
+  assert.equal(saved.allFreeDays, 1)
+  assert.equal(summarizeDates(saved)[1].status, 'unanswered')
+  await polls.saveAnswers(current.id, { '2026-12-31': 'free' })
+  assert.equal((await polls.getDetail(current.id)).members.length, 1)
+  await assert.rejects(polls.saveAnswers(current.id, { '2027-12-31': 'free' }))
+  await assert.rejects(polls.edit('demo-284910', { title: '不能改', note: '', addedDates: [] }), /发起人/)
+  const edited = await polls.edit(current.id, { title: '修改主题', note: '备注', addedDates: ['2027-01-02', '2027-02-03', '2027-04-05'] })
+  assert.equal(edited.title, '修改主题')
+  assert.deepEqual(edited.candidateDates, ['2026-12-31', '2027-01-02', '2027-02-03', '2027-04-05'])
+  assert.deepEqual(ownAnswers(edited), { '2026-12-31': 'free' })
+  assert.equal(resultMonths(edited, summarizeDates(edited), 'vote', ownAnswers(edited)).length, 4)
+  assert.equal((await polls.findByCode(current.code)).title, '修改主题')
+  const cleared = await polls.saveAnswers(current.id, {})
+  assert.equal(cleared.submittedCount, 0)
+  assert.equal(cleared.allFreeDays, 0)
+})
+
+test('date notes are optional, validated, and do not count as availability answers', async () => {
+  const current = await polls.create({ title: '备注规则', note: '活动备注', candidateDates: ['2027-01-01', '2027-01-02'] })
+  const saved = await polls.saveAnswers(current.id, {}, { '2027-01-01': '稍后确认' })
+  assert.equal(saved.submittedCount, 0)
+  assert.equal(saved.allFreeDays, 0)
+  assert.deepEqual(ownNotes(saved), { '2027-01-01': '稍后确认' })
+  await assert.rejects(polls.saveAnswers(current.id, {}, { '2027-01-03': '无效日期' }))
+  await assert.rejects(polls.saveAnswers(current.id, {}, { '2027-01-01': '长'.repeat(61) }))
+  const answered = await polls.saveAnswers(current.id, { '2027-01-02': 'free' }, ownNotes(saved))
+  assert.equal(answered.submittedCount, 1)
+  assert.equal(summarizeDates(answered)[0].status, 'unanswered')
+  assert.match(summarizeDates(answered)[0].rows[0].names, /稍后确认/)
+  assert.equal(answered.note, '活动备注')
+})
+
+
+test('Taro full local flow creates, joins as a simulated second identity, votes, reopens, edits and reloads the home card', async () => {
+  const { STORAGE_KEY } = require('../src/services/local/storage-adapter.ts')
+  const owner = await identity.getProfile()
+  const home = mount(Home); home.onShow(); await tick()
+  click(home, 'create-button')
+  assert.equal(routes.at(-1), '/pages/create/index')
+  const create = mount(Create)
+  walk(create.render(), n => n.props.className === 'form-input' && n.props.maxlength === 32).props.onInput({ detail: { value: '全流程跨年活动' } })
+  walk(create.render(), n => n.props.className === 'form-input' && n.props.maxlength === 60).props.onInput({ detail: { value: '活动说明' } })
+  const calendar = walk(create.render(), n => n.type?.name === 'CandidateCalendar')
+  calendar.props.onToggle('2026-12-31'); calendar.props.onToggle('2027-01-01')
+  click(create, 'primary-button'); await tick()
+  const id = decodeURIComponent(routes.at(-1).split('id=')[1])
+  const created = await polls.getDetail(id)
+  assert.equal(created.title, '全流程跨年活动')
+  const ownerResults = mount(Results); ownerResults.onLoad({ id }); await tick()
+  click(ownerResults, 'vote-main')
+  const getCell = (h, key) => walk(h.render(), n => n.props.id === 'date-' + key)
+  for (const key of created.candidateDates) getCell(ownerResults, key).props.onClick({})
+  click(ownerResults, 'vote-main'); await tick()
+  assert.equal((await polls.getDetail(id)).allFreeDays, 2)
+
+  // This is a test-only storage identity swap, never a real login or remote session.
+  const snapshot = taroStorage.getStorageSync(STORAGE_KEY)
+  snapshot.identity = { id: 'test-t4-guest', nickname: '测试访客' }
+  taroStorage.setStorageSync(STORAGE_KEY, snapshot)
+  try {
+    const guestHome = mount(Home); guestHome.onShow(); await tick()
+    assert.equal(walk(guestHome.render(), n => n.type?.name === 'PollCard' && n.props.poll.id === id), undefined)
+    click(guestHome, 'join-button')
+    input(guestHome, 'code-input', created.code)
+    failNavigate = true
+    click(guestHome, 'confirm-button'); await tick()
+    assert.match(find(guestHome, 'join-error').props.children, /已加入/)
+    assert.equal((await polls.getDetail(id)).memberCount, 2)
+    failNavigate = false
+    click(guestHome, 'confirm-button'); await tick()
+    assert.match(routes.at(-1), new RegExp(id))
+    assert.equal((await polls.getDetail(id)).memberCount, 2)
+    const guestResults = mount(Results); guestResults.onLoad({ id }); await tick()
+    assert.equal(walk(guestResults.render(), n => n.props.className?.includes('edit-action')), undefined)
+    click(guestResults, 'vote-main')
+    getCell(guestResults, '2026-12-31').props.onClick({})
+    getCell(guestResults, '2026-12-31').props.onClick({})
+    getCell(guestResults, '2027-01-01').props.onLongPress()
+    input(guestResults, 'date-note-input', '次日待确认')
+    click(guestResults, 'note-popover-backdrop')
+    click(guestResults, 'footer-primary'); await tick()
+    const after = await polls.getDetail(id)
+    assert.equal(after.submittedCount, 2); assert.equal(after.allFreeDays, 0)
+    assert.equal(summarizeDates(after)[1].unanswered, 1)
+    assert.deepEqual(getRecommendations(summarizeDates(after)).dates.map(d => d.key), ['2026-12-31'])
+    const reopened = mount(Results); reopened.onLoad({ id }); await tick()
+    click(reopened, 'vote-main')
+    assert.match(getCell(reopened,'2026-12-31').props.className,/status-tentative/)
+    assert.match(getCell(reopened,'2027-01-01').props.className,/status-unanswered/)
+    assert.ok(find(reopened,'note-chip-filled'))
+  } finally {
+    failNavigate = false
+    const latest = taroStorage.getStorageSync(STORAGE_KEY); latest.identity = owner
+    taroStorage.setStorageSync(STORAGE_KEY, latest)
+  }
+  const edit = mount(Results); edit.onLoad({ id }); await tick()
+  click(edit, 'edit-action')
+  const editCalendar = walk(edit.render(), n => n.type?.name === 'CandidateCalendar')
+  editCalendar.props.onToggle('2026-12-30')
+  click(edit, 'edit-submit'); await tick()
+  const edited = await polls.getDetail(id)
+  assert.deepEqual(edited.candidateDates, ['2026-12-30','2026-12-31','2027-01-01'])
+  assert.equal(edited.members.find(m => m.name === '测试访客').notes['2027-01-01'], '次日待确认')
+  home.onShow(); await tick()
+  const card = walk(home.render(), n => n.type?.name === 'PollCard' && n.props.poll.id === id)
+  assert.ok(card); assert.equal(card.props.poll.submittedCount,2)
+  assert.equal(card.props.poll.allFreeDays,0)
+})
+
+test('Taro focus mode hides summary while retaining both action buttons and note editor', async () => {
+  const h = mount(Results); h.onLoad({ id: 'demo-284910' }); await tick()
+  const summary = h.render()
+  assert.ok(walk(summary, n => n.props.id === 'recommendation-card'))
+  click(h, 'vote-main')
+  const vote = h.render()
+  assert.equal(walk(vote, n => n.props.className === 'overview'), undefined)
+  assert.equal(walk(vote, n => n.props.className === 'details-section'), undefined)
+  assert.equal(walk(vote, n => n.props.className?.includes('footer-share')), undefined)
+  assert.ok(find(h, 'vote-main')); assert.ok(find(h, 'footer-primary'))
+  assert.ok(find(h, 'note-chip-pen'))
+})
+
+test('Taro project has three configured routes, local-only index policy, original icons and compact controls', () => {
+  const path = require('node:path')
+  const root = path.resolve(__dirname, '..')
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8')
+  const config = read('src/app.config.ts')
+  for (const route of ['home','create','results']) {
+    assert.match(config, new RegExp('pages/' + route + '/index'))
+    assert.ok(fs.existsSync(path.join(root, 'src/pages', route, 'index.tsx')))
+    assert.ok(fs.existsSync(path.join(root, 'src/pages', route, 'index.css')))
+  }
+  assert.equal(JSON.parse(read('project.config.json')).miniprogramRoot, 'dist/')
+  assert.match(config, /sitemapLocation: 'sitemap.json'/)
+  assert.deepEqual(JSON.parse(read('src/sitemap.json')).rules, [{action:'disallow', page:'*'}])
+  for (const icon of ['calendar-check-teal.svg', 'calendar-check-white.svg', 'add-white.svg', 'qr-teal.svg', 'edit-amber.svg', 'check-green.svg', 'calendar-muted.svg', 'calendar-teal.svg', 'person-muted.svg', 'person-teal.svg', 'chat-white.svg', 'badge-teal.svg', 'info-teal.svg', 'chevron-muted.svg', 'chevron-teal.svg']) {
+    assert.ok(fs.existsSync(path.join(root,'src/assets/icons',icon)), icon)
+  }
+  assert.match(read('src/components/schedule-ui/index.tsx'), /<Button size="mini"/)
+  const calendar = read('src/components/candidate-calendar/index.tsx')
+  assert.doesNotMatch(calendar, /<Button\b/)
+  assert.match(calendar, /<View key=\{cell.key\}/)
+  assert.equal(fs.existsSync(path.join(root,'miniprogram')),false)
+})

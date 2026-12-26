@@ -1,0 +1,24 @@
+.poll-card { background: #fff; border: 1px solid rgba(188,201,198,.8); border-radius: 30px; padding: 30px; display: flex; flex-direction: column; gap: 15px; color: #171d1c; }
+.poll-card.highlight { border-color: rgba(0,104,95,.4); box-shadow: 0 8px 30px -8px rgba(15,23,42,.05); }
+.poll-card.pressed { opacity: .75; }
+.poll-card .card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; }
+.poll-card .card-info { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 3px; }
+.poll-card .card-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 30px; font-weight: 600; line-height: 1.5; }
+.poll-card .card-meta { font-size: 26px; color: #3d4947; line-height: 1.5; word-break: break-all; }
+.poll-card .mono { font-family: "JetBrains Mono", Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 23px; }
+.poll-card .code { color: #00685f; }
+.poll-card .badge { flex-shrink: 0; border-radius: 999px; padding: 4px 15px; display: flex; align-items: center; gap: 7px; font-size: 23px; font-weight: 500; white-space: nowrap; line-height: 1.4; }
+.poll-card .badge-free { background: #dcfce7; color: #14532d; }
+.poll-card .badge-pending { background: #fef3c7; color: #78350f; }
+.poll-card .badge-neutral { background: white; color: #3d4947; border: 1px solid #bcc9c6; }
+.poll-card .badge-dot { width: 12px; height: 12px; background: #15803d; border-radius: 50%; }
+.poll-card .badge-icon { width: 26px; height: 26px; }
+.poll-card .preview-row { border-top: 1px solid rgba(188,201,198,.4); padding-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.poll-card .previews { display: flex; flex-wrap: wrap; gap: 7px; }
+.poll-card .preview-pill { padding: 4px 14px; border-radius: 12px; white-space: nowrap; font-weight: 500; }
+.poll-card .preview-pill.free { background: #dcfce7; color: #14532d; }
+.poll-card .preview-pill.tentative { background: #fef3c7; color: #78350f; }
+.poll-card .preview-pill.busy { background: #fee2e2; color: #7f1d1d; }
+.poll-card .detail { color: #00685f; flex-shrink: 0; display: flex; align-items: center; gap: 3px; font-size: 23px; }
+.poll-card .candidate { color: #3d4947; font-size: 23px; }
+.poll-card .small-icon { width: 29px; height: 29px; flex-shrink: 0; }

@@ -1,0 +1,136 @@
+import { useRef, useState } from "react"
+import { View, Text, Image } from "@tarojs/components"
+import Taro, { useDidShow } from "@tarojs/taro"
+import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
+import { PollCard } from "../../components/poll-card"
+import { polls, identity, isValidJoinCode } from "../../services/poll"
+import { profileCounts } from "../../utils/home"
+import type { PollListItem } from "../../types/poll"
+import add from "../../assets/icons/add-white.svg"
+import qr from "../../assets/icons/qr-teal.svg"
+import personTeal from "../../assets/icons/person-teal.svg"
+import personMuted from "../../assets/icons/person-muted.svg"
+import calendarTeal from "../../assets/icons/calendar-teal.svg"
+import calendarMuted from "../../assets/icons/calendar-muted.svg"
+import chat from "../../assets/icons/chat-white.svg"
+import badge from "../../assets/icons/badge-teal.svg"
+import info from "../../assets/icons/info-teal.svg"
+import chevron from "../../assets/icons/chevron-muted.svg"
+import "./index.css"
+
+export default function HomePage() {
+  const [tab, setTab] = useState<"polls" | "profile">("polls")
+  const [items, setItems] = useState<PollListItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [nickname, setNickname] = useState("临时访客")
+  const [joinOpen, setJoinOpen] = useState(false)
+  const [joinCode, setJoinCode] = useState("")
+  const [joinError, setJoinError] = useState("")
+  const [joining, setJoining] = useState(false)
+  const joinLock = useRef(false)
+  const [demoSignedIn, setDemoSignedIn] = useState(false)
+  const [nicknameOpen, setNicknameOpen] = useState(false)
+  const [nicknameDraft, setNicknameDraft] = useState("")
+  const [nicknameError, setNicknameError] = useState("")
+  const [renaming, setRenaming] = useState(false)
+  const renameLock = useRef(false)
+  const stats = profileCounts(items)
+
+  async function reloadPolls() {
+    setLoading(true); setLoadError(false)
+    try {
+      const all = await polls.list()
+      const profile = await identity.getProfile()
+      setItems(all); setNickname(profile.nickname)
+    } catch {
+      setItems([]); setLoadError(true)
+    } finally { setLoading(false) }
+  }
+  useDidShow(() => { void reloadPolls() })
+  async function openPoll(id: string) {
+    try { await Taro.navigateTo({ url: "/pages/results/index?id=" + encodeURIComponent(id) }) }
+    catch { void Taro.showToast({ title: "打开失败，请重试", icon: "none" }) }
+  }
+  function openJoin() { setJoinOpen(true); setJoinCode(""); setJoinError("") }
+  function closeJoin() { if (!joinLock.current) { setJoinOpen(false); setJoinError("") } }
+  async function confirmJoin() {
+    if (joinLock.current) return
+    if (!isValidJoinCode(joinCode.trim())) { setJoinError("请输入 6 位数字编号"); return }
+    joinLock.current = true; setJoining(true); setJoinError("")
+    try {
+      const poll = await polls.join(joinCode.trim())
+      if (!poll) { setJoinError("未找到本机统计表，请确认编号"); return }
+      try {
+        await Taro.navigateTo({ url: "/pages/results/index?id=" + encodeURIComponent(poll.id) })
+        setJoinOpen(false); setJoinCode("")
+      } catch { setJoinError("已加入，但打开失败，请重试"); void reloadPolls() }
+    } catch { setJoinError("加入失败，请重试") }
+    finally { joinLock.current = false; setJoining(false) }
+  }
+  async function previewLogin() {
+    const result = await Taro.showModal({ title: "本地登录演示", content: "真实微信账号关联尚未接入。是否仅预览登录后的界面？不会获取微信账号或个人信息。", confirmText: "预览" })
+    if (result.confirm) setDemoSignedIn(true)
+  }
+  function editNickname() { setNicknameDraft(nickname); setNicknameError(""); setNicknameOpen(true) }
+  async function saveNickname() {
+    if (renameLock.current) return
+    const name = nicknameDraft.trim()
+    if (!name || name.length > 20) { setNicknameError("昵称须为 1–20 个字符"); return }
+    renameLock.current = true; setRenaming(true)
+    try {
+      const profile = await identity.rename(name)
+      setNickname(profile.nickname); setNicknameOpen(false)
+      void Taro.showToast({ title: "昵称已保存", icon: "success" })
+    } catch { setNicknameError("保存失败，请重试") }
+    finally { renameLock.current = false; setRenaming(false) }
+  }
+  function closeNickname() { if (!renameLock.current) setNicknameOpen(false) }
+  return <View className="schedule-page home">
+    <ScheduleHeader title="哪天有空统计表" />
+    {tab === "polls" ? <View className="main">
+      <View className="hero sheet">
+        <View className="hero-heading"><Text className="hero-title serif">一秒约齐大家的时间</Text><View className="traffic"><View className="dot free" /><View className="dot tentative" /><View className="dot busy" /></View></View>
+        <Text className="hero-copy">在日历上用绿、黄、红标出有空、待定与不行，系统自动汇总全员最佳日期。</Text>
+        <View className="hero-actions">
+          <ScheduleButton className="primary-button create-button" onClick={() => { void Taro.navigateTo({ url: "/pages/create/index" }) }}><Image className="icon" src={add} mode="aspectFit" />发起新统计</ScheduleButton>
+          <ScheduleButton className="secondary-button join-button" onClick={openJoin}><Image className="icon icon-small" src={qr} mode="aspectFit" />口令加入</ScheduleButton>
+        </View>
+      </View>
+      <View className="section">
+        <View className="section-heading"><Text className="section-title">我的统计表</Text><Text className="section-count mono">共 {items.length} 个 · 本地</Text></View>
+        <View className="poll-list">{loading ? <View className="empty-state">正在加载…</View> : loadError ? <View className="empty-state" onClick={() => { void reloadPolls() }}>本地数据加载失败（原数据未覆盖），点击重试</View> : !items.length ? <View className="empty-state">暂无统计表</View> : items.map(poll => <PollCard key={poll.id} poll={poll} onOpen={openPoll} />)}</View>
+      </View>
+    </View> : <View className="main">
+      <View className="sheet profile-sheet">
+        <View className="identity"><View className={"avatar " + (demoSignedIn ? "avatar-signed" : "")}><Image className="avatar-icon" src={demoSignedIn ? personTeal : personMuted} mode="aspectFit" /></View>
+          <View className="identity-text"><View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{demoSignedIn ? "演示登录" : "游客模式"}</Text></View><Text className="hero-copy">{demoSignedIn ? "仅预览登录状态，未绑定真实微信账号" : "未绑定微信账号，不影响发起、加入与标注"}</Text></View>
+        </View>
+        {!demoSignedIn && <View className="profile-login"><ScheduleButton className="primary-button" onClick={() => { void previewLogin() }}><Image className="icon" src={chat} mode="aspectFit" />微信授权登录</ScheduleButton><Text className="login-hint">游客记录保存在本机，不登录也可发起、加入与标注</Text></View>}
+        <View className="profile-stats"><View className="stat"><Text className="stat-value mono teal">{stats.created}</Text><Text>我发起的</Text></View><View className="stat"><Text className="stat-value mono">{stats.joined}</Text><Text>我参与的</Text></View></View>
+      </View>
+      <View className="actions-sheet">
+        <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={editNickname}><Image className="icon" src={badge} mode="aspectFit" /><Text className="row-name">修改标注显示昵称</Text><Text className="row-value">{nickname}</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
+        <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={() => { void Taro.showModal({ title: "哪天有空统计表", content: "v1.0 · 轻量日程投票\n当前记录仅存于本机，清除小程序缓存可能导致历史记录丢失。尚未连接真实数据库。", showCancel: false }) }}><Image className="icon" src={info} mode="aspectFit" /><Text className="row-name">关于哪天有空统计表</Text><Text className="row-value mono">v1.0</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
+      </View>
+      {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); void Taro.showToast({ title: "已退出演示", icon: "none" }) }}>退出登录</ScheduleButton>}
+    </View>}
+    <View className="tab-bar">
+      <View aria-role="button" className={"tab " + (tab === "polls" ? "active" : "")} onClick={() => setTab("polls")}><Image className="tab-icon" src={tab === "polls" ? calendarTeal : calendarMuted} mode="aspectFit" /><Text>统计表</Text></View>
+      <View aria-role="button" className={"tab " + (tab === "profile" ? "active" : "")} onClick={() => setTab("profile")}><Image className="tab-icon" src={tab === "profile" ? personTeal : personMuted} mode="aspectFit" /><Text>我的</Text></View>
+    </View>
+    {joinOpen && <View className="modal-backdrop" onClick={closeJoin}><View className="join-modal" onClick={e => e.stopPropagation()}>
+      <View className="modal-heading"><Text>输入 6 位数编号加入</Text><View aria-role="button" className="modal-close" onClick={closeJoin} aria-label="关闭弹窗">×</View></View>
+      <View className="join-field"><Text className="field-label">粘贴或输入统计表编号（如 284910）</Text>
+        <ScheduleInput className="code-input mono" type="number" maxlength={6} placeholder="请输入 6 位数字编号" placeholderClass="code-placeholder" value={joinCode} onInput={e => { setJoinCode(e.detail.value.replace(/[^0-9]/g, "").slice(0, 6)); setJoinError("") }} confirmType="done" onConfirm={() => { void confirmJoin() }} disabled={joining} />
+        {joinError && <Text className="join-error">{joinError}</Text>}
+      </View>
+      <View className="modal-actions"><ScheduleButton className="cancel-button" onClick={closeJoin} disabled={joining}>取消</ScheduleButton><ScheduleButton className="confirm-button" onClick={() => { void confirmJoin() }} disabled={joining}>{joining ? "查询中…" : "加入统计表"}</ScheduleButton></View>
+    </View></View>}
+    {nicknameOpen && <View className="modal-backdrop" onClick={closeNickname}><View className="join-modal" onClick={e => e.stopPropagation()}>
+      <View className="modal-heading"><Text>修改标注显示昵称</Text><View className="modal-close" onClick={closeNickname}>×</View></View>
+      <View className="join-field"><ScheduleInput className="code-input nickname-input" maxlength={20} value={nicknameDraft} placeholder="请输入 1–20 字符的昵称" onInput={e => { setNicknameDraft(e.detail.value); setNicknameError("") }} confirmType="done" onConfirm={() => { void saveNickname() }} disabled={renaming} />{nicknameError && <Text className="join-error">{nicknameError}</Text>}</View>
+      <View className="modal-actions"><ScheduleButton className="cancel-button" disabled={renaming} onClick={closeNickname}>取消</ScheduleButton><ScheduleButton className="confirm-button" disabled={renaming} onClick={() => { void saveNickname() }}>保存</ScheduleButton></View>
+    </View></View>}
+  </View>
+}

@@ -4,3 +4,17 @@ project.private.config.json
 .env
 .env.*
 !.env.example
+key/
+*.pem
+*.key
+*.p12
+.pnpm-store/
+.swc/
+.taro/
+dist/
+dist-*/
+server/dist/
+logs/
+.cozeproj/reduction/
+node-compile-cache/
+.codegraph/

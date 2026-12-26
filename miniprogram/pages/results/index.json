@@ -1,4 +1,0 @@
-{
-  "navigationStyle": "custom",
-  "usingComponents": { "candidate-calendar": "/components/calendar/index" }
-}

@@ -1,0 +1,11 @@
+.candidate-calendar { display: block; width: 100%; min-width: 0; }
+.candidate-calendar .weekday-grid, .candidate-calendar .date-grid { display: grid; width: 100%; min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.candidate-calendar .weekday-grid { margin-bottom: 28px; }
+.candidate-calendar .weekday { text-align: center; padding: 8px 0; font-size: 23px; color: #3d4947; font-weight: 500; }
+.candidate-calendar .date-grid .day, .candidate-calendar .day-empty { min-width: 0; max-width: 100%; min-height: 84px; box-sizing: border-box; }
+.candidate-calendar .day { width: 100%; margin: 0; padding: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; color: #171d1c; background: #fff; border: 1px solid #bcc9c6; border-radius: 23px; line-height: 1; transition: background-color .12s, color .12s; }
+.candidate-calendar .day.chosen { background: #00685f; border-color: #00685f; color: #fff; }
+.candidate-calendar .day.locked { background: #eaefed; border-color: #bcc9c6; color: #3d4947; }
+.candidate-calendar .day-number { font-family: "JetBrains Mono", Consolas, monospace; font-size: 27px; font-weight: 600; }
+.candidate-calendar .day-check { font-size: 22px; line-height: 1; }
+.candidate-calendar .day-pressed { opacity: .75; }
