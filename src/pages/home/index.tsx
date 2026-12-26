@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Checkbox, CheckboxGroup, View, Text, Image, Form, ScrollView } from "@tarojs/components"
+import { Checkbox, CheckboxGroup, Label, View, Text, Image, Form, ScrollView } from "@tarojs/components"
 import Taro, { useDidShow } from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { PollCard } from "../../components/poll-card"
@@ -100,10 +100,6 @@ export default function HomePage() {
     } catch { setJoinError("加入失败，请重试") }
     finally { joinLock.current = false; setJoining(false) }
   }
-  async function previewLogin() {
-    const result = await Taro.showModal({ title: "本地登录演示", content: "当前是本地模拟模式，可以预览登录后的界面。", confirmText: "预览" })
-    if (result.confirm) setDemoSignedIn(true)
-  }
   async function showPrivacyPolicy() {
     if (canLogin) {
       try { await openWechatPrivacy(); return } catch { /* Show the in-app summary when the official page is unavailable. */ }
@@ -124,7 +120,8 @@ export default function HomePage() {
     continueLogin()
   }
   function continueLogin() {
-    void (canLogin ? loginWechat() : previewLogin())
+    if (canLogin) void loginWechat()
+    else setDemoSignedIn(true)
   }
   async function loginWechat() {
     if (!canLogin || !identity.linkWechat || sessionLock.current || renameLock.current) return
@@ -217,16 +214,25 @@ export default function HomePage() {
     </View> : <View className="main">
       <View className="sheet profile-sheet">
         <View className="identity"><ProfileAvatar name={nickname} path={avatarPath} className="avatar" size={108} fallbackIcon={signedIn ? personTeal : personMuted} />
-          <View className="identity-text"><View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : demoSignedIn ? "演示登录" : "游客模式"}</Text></View><Text className="hero-copy">{wechatSignedIn ? "在其他设备登录同一微信可找回记录" : demoSignedIn ? "正在预览本地登录状态" : "游客也可发起、加入与标注"}</Text></View>
+          <View className="identity-text">
+            <View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : signedIn ? "已登录" : "游客模式"}</Text></View>
+            {wechatSignedIn && <Text className="hero-copy">在其他设备登录同一微信可找回记录</Text>}
+            {!signedIn && <Text className="hero-copy">游客也可发起、加入与标注</Text>}
+          </View>
         </View>
         {!signedIn && (canLogin || dataMode === "local-demo") && <View className="profile-login">
-          <ScheduleButton className="primary-button" disabled={changingSession} onClick={startLogin}><Image className="icon" src={chat} mode="aspectFit" />{changingSession ? "登录中…" : canLogin ? "微信一键登录" : "预览登录界面"}</ScheduleButton>
+          <ScheduleButton className="primary-button login-button" disabled={changingSession} onClick={startLogin}><Image className="icon" src={chat} mode="aspectFit" />{changingSession ? "登录中…" : "微信一键登录"}</ScheduleButton>
           <View className="login-consent">
-            <CheckboxGroup className="login-agreement" onChange={event => { setAcceptedTerms(event.detail.value.includes("accepted")); setLoginError("") }}><Checkbox value="accepted" checked={acceptedTerms} disabled={changingSession} aria-label="我已阅读并同意用户协议和隐私政策" /></CheckboxGroup>
-            <View className="login-consent-copy"><Text>我已阅读并同意</Text>{agreementLinks}</View>
+            <CheckboxGroup className="login-agreement" onChange={event => { setAcceptedTerms(event.detail.value.includes("accepted")); setLoginError("") }}>
+              <Label className="login-agreement-target">
+                <Checkbox value="accepted" checked={acceptedTerms} disabled={changingSession} aria-label="我已阅读并同意用户协议和隐私政策" />
+                <Text>我已阅读并同意</Text>
+              </Label>
+            </CheckboxGroup>
+            <View className="login-consent-copy">{agreementLinks}</View>
           </View>
           {loginError && <View className="login-error" role="alert">{loginError}</View>}
-          <Text className="login-hint">{canLogin ? "登录可关联此设备的游客记录。头像和昵称可跳过。" : "游客记录保存在本机，不登录也可发起、加入与标注"}</Text>
+          {canLogin && <Text className="login-hint">登录可关联此设备的游客记录。头像和昵称可跳过。</Text>}
         </View>}
         <View className="profile-stats"><View className="stat"><Text className="stat-value mono teal">{stats.created}</Text><Text>我发起的</Text></View><View className="stat"><Text className="stat-value mono">{stats.joined}</Text><Text>我参与的</Text></View></View>
       </View>
@@ -238,7 +244,7 @@ export default function HomePage() {
         <View className="profile-row policy-links"><Text className="policy-link" aria-role="button" onClick={() => setPolicy("terms")}>用户协议</Text><Text className="policy-link" aria-role="button" onClick={() => { void showPrivacyPolicy() }}>隐私政策</Text></View>
         <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={() => { void Taro.showModal({ title: "哪天有空统计表", content: dataMode === "remote" ? "v1.0 · 轻量日程投票\n当前记录保存在云端数据库，凭 6 位编号邀请好友一起标注。同一统计表的成员可互相查看昵称与逐日标注，请避免填写敏感个人信息。" : "v1.0 · 轻量日程投票\n当前记录仅存于本机，清除小程序缓存可能导致历史记录丢失。尚未连接真实数据库。", showCancel: false }) }}><Image className="icon" src={info} mode="aspectFit" /><Text className="row-name">关于哪天有空统计表</Text><Text className="row-value mono">v1.0</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
       </View>
-      {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); setAcceptedTerms(false); void Taro.showToast({ title: "已退出演示", icon: "none" }) }}>退出登录</ScheduleButton>}
+      {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); setAcceptedTerms(false); void Taro.showToast({ title: "已退出登录", icon: "none" }) }}>退出登录</ScheduleButton>}
       {wechatSignedIn && <ScheduleButton className="secondary-button logout" disabled={changingSession || savingAvatar} onClick={() => { void logoutWechat() }}>退出微信登录</ScheduleButton>}
     </View>}
     <View className="tab-bar">
@@ -260,7 +266,7 @@ export default function HomePage() {
     {agreementOpen && <View className="modal-backdrop" onClick={() => setAgreementOpen(false)}><View className="join-modal agreement-modal" onClick={event => event.stopPropagation()}>
       <View className="modal-heading"><Text>登录前请确认协议</Text></View>
       <View className="agreement-links">{agreementLinks}</View>
-      <View className="modal-actions"><ScheduleButton className="cancel-button agreement-cancel" onClick={() => setAgreementOpen(false)}>暂不登录</ScheduleButton><ScheduleButton className="confirm-button agreement-confirm" onClick={acceptLoginAgreement}>同意并登录</ScheduleButton></View>
+      <View className="modal-actions agreement-actions"><ScheduleButton className="cancel-button agreement-cancel" onClick={() => setAgreementOpen(false)}>暂不登录</ScheduleButton><ScheduleButton className="confirm-button agreement-confirm" onClick={acceptLoginAgreement}>同意并登录</ScheduleButton></View>
     </View></View>}
     {policy && <View className="modal-backdrop policy-backdrop" onClick={() => setPolicy(null)}><View className="join-modal policy-modal" onClick={event => event.stopPropagation()}>
       <View className="modal-heading"><Text>{policies[policy].title}</Text><View className="modal-close" aria-role="button" aria-label="关闭" onClick={() => setPolicy(null)}>×</View></View>

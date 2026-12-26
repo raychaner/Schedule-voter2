@@ -4,6 +4,8 @@
 
 ## 两批统一部署与验收
 
+微信登录界面已在开发者工具模拟器复验。「微信一键登录」占满卡片内容宽度，与协议区留出触控间距。点复选框或「我已阅读并同意」可勾选和取消，点协议链接只打开正文。协议弹窗的两个按钮等宽并加高，界面已移除本地演示提示和额外确认框。本地模式用于验证界面与交互，微信官方授权和账号绑定按第 7 步用实际 AppID 在真机上验收。本轮界面调整无需追加数据库迁移。
+
 1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。保留现有 Supabase 服务端变量，并设置 `WECHAT_APP_ID`（与小程序 `project.config.json` 一致）和 `WECHAT_APP_SECRET`（对应小程序的 AppSecret）。使用扣子平台服务端环境变量，预览和正式环境分别配置。微信登录配置缺失时，其余游客流程仍可使用。
 2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
 3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。即使旧版已部署，也要重跑 SQL 更新绑定函数，使它返回 `firstLogin`。前端和后端从同一提交切换。
