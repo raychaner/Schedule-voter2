@@ -1,0 +1,110 @@
+const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
+const { createHash, randomBytes } = require('node:crypto')
+const { createServer } = require('node:net')
+const path = require('node:path')
+const test = require('node:test')
+const { setTimeout: delay } = require('node:timers/promises')
+const { startPostgrestFixture } = require('./postgrest-fixture.cjs')
+
+async function listen(server) {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  return server.address().port
+}
+
+test('remote API uses private guest sessions and counts only members with submitted availability', async t => {
+  const { server, rows } = startPostgrestFixture()
+  const dbPort = await listen(server)
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const reservation = createServer()
+  const apiPort = await listen(reservation)
+  await new Promise(resolve => reservation.close(resolve))
+  const backend = spawn(process.execPath, [path.join(__dirname, '../dist/main.js'), '-p', String(apiPort)], {
+    env: {
+      ...process.env,
+      COZE_SUPABASE_URL: `http://127.0.0.1:${dbPort}`,
+      COZE_SUPABASE_ANON_KEY: randomBytes(32).toString('hex'),
+      COZE_SUPABASE_SERVICE_ROLE_KEY: randomBytes(32).toString('hex'),
+    },
+    stdio: 'ignore',
+  })
+  t.after(() => backend.kill())
+
+  const base = `http://127.0.0.1:${apiPort}/api`
+  let ready = false
+  for (let attempt = 0; attempt < 100 && !ready; attempt++) {
+    ready = await fetch(`${base}/health`).then(response => response.ok, () => false)
+    if (!ready) await delay(50)
+  }
+  assert.ok(ready, 'expected the built NestJS API to start')
+
+  async function request(route, { token, body, status = 200 } = {}) {
+    const response = await fetch(base + route, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    assert.equal(response.status, status, route)
+    return (await response.json()).data
+  }
+
+  await request('/polls', { status: 401 })
+  await request('/profile', { token: randomBytes(32).toString('hex'), status: 401 })
+  const [{ token: owner }, { token: guest }] = await Promise.all([request('/profile/guest', { body: {} }), request('/profile/guest', { body: {} })])
+  assert.notEqual(owner, guest)
+  const ownerProfile = await request('/profile', { token: owner })
+  const guestProfile = await request('/profile', { token: guest })
+  assert.notEqual(ownerProfile.id, guestProfile.id)
+  assert.deepEqual(await request('/profile', { token: guest }), guestProfile)
+  const guestRow = rows.poll_profiles.find(row => row.id === guestProfile.id)
+  assert.equal(guestRow.guest_token_hash === createHash('sha256').update(guest).digest('hex'), true)
+  assert.equal(JSON.stringify(rows).includes(guest), false)
+
+  const date = '2030-02-11'
+  const poll = await request('/polls', { token: owner, body: { title: '虚构验收活动', candidateDates: [date] } })
+  const detailPath = '/polls/' + poll.id
+  const ownerDetail = await request(detailPath, { token: owner })
+  assert.equal(ownerDetail.submittedCount, 0)
+  await request(detailPath + '/answers', { token: owner, body: { answers: { [date]: 'free' }, expectedVersion: ownerDetail.answerVersion } })
+
+  assert.deepEqual(await request('/polls', { token: guest }), [])
+  assert.equal(await request(detailPath, { token: guest }), null)
+  assert.equal(await request(detailPath + '/summary', { token: guest }), null)
+  await request(detailPath + '/answers', { token: guest, status: 403, body: { answers: { [date]: 'free' } } })
+  assert.equal(await request('/polls/join', { token: guest, body: { code: '000000' } }), null)
+
+  await Promise.all([1, 2].map(() => request('/polls/join', { token: guest, body: { code: poll.code } })))
+  const guestList = await request('/polls', { token: guest })
+  assert.deepEqual(guestList.map(item => item.id), [poll.id])
+  assert.equal(guestList[0].memberCount, 2)
+  assert.equal(guestList[0].submittedCount, 1)
+  assert.equal(guestList[0].previews[0].totalCount, 1)
+
+  const joined = await request(detailPath, { token: guest })
+  assert.equal(joined.members.find(member => member.isMe).submitted, false)
+  assert.equal(joined.editVersion, undefined)
+  for (const privateValue of [owner, guest, ownerProfile.id, guestProfile.id, guestRow.guest_token_hash]) {
+    assert.equal(JSON.stringify(joined).includes(privateValue), false)
+  }
+  await request(detailPath + '/edit', { token: guest, status: 403, body: {} })
+
+  const save = (answers, expectedVersion, status = 200) => request(detailPath + '/answers', {
+    token: guest, status, body: { answers, notes: { [date]: '仅供验收的备注' }, expectedVersion },
+  })
+  const notesOnly = await save({}, joined.answerVersion)
+  assert.equal(notesOnly.submittedCount, 1)
+  const submitted = await save({ [date]: 'free' }, notesOnly.answerVersion)
+  assert.equal(submitted.submittedCount, 2)
+  assert.equal(submitted.previews[0].totalCount, 2)
+  assert.equal(submitted.allFreeDays, 1)
+  await save({}, notesOnly.answerVersion, 409)
+  const rejoined = await request('/polls/join', { token: guest, body: { code: poll.code } })
+  assert.equal(rejoined.submittedCount, 2)
+  assert.equal((await save({}, submitted.answerVersion)).submittedCount, 1)
+  const [remaining] = await request('/polls', { token: guest })
+  assert.equal(remaining.id, poll.id)
+  assert.equal(remaining.submittedCount, 1)
+})

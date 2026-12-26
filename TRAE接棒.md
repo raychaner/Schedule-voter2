@@ -1,6 +1,17 @@
 # TRAE 接棒指南
 
-> 进度说明：T4 已在本地微信开发者工具与扣子平台验收通过；**T5 后端接入已在扣子平台（即 TRAE 轻量版环境）完成**，本文下半部分记录已实现的接口契约、数据访问层注入方式和上线核对项。下方「T5 后端接入边界」保留为原始设计约束对照。
+> T4 已通过平台验收，T5 初版已接入扣子平台。当前第一批更新已通过本地验证，待 TRAE 导入指定提交、迁移数据库并复验。
+
+## 第一批：游客会话与口令入表
+
+1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。此批使用现有 Supabase 平台变量，无需新增环境变量。
+2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
+3. 在扣子环境运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`。核对 `poll_profiles.guest_token_hash` 为可空且唯一的 `varchar(64)`，并确认 `(poll_id, member_id)` 唯一约束及三张业务表的 RLS 仍有效，三表没有 policy。`anon` 无业务访问权限，服务端 `service_role` 正常。
+4. 在隔离的预览数据库用 `coze dev` 联调。确认 H5 代理与微信请求都能正常发送 `Authorization` 头且日志不记录凭据。新版前端首次调用 `POST /api/profile/guest`，后续请求使用同一会话。刷新后昵称与列表仍在。
+5. 用两个独立访客验收。A 创建并标注一个有空日期后提交；B 的首页起初无此表，详情也不可读。B 输入正确的六位口令后直达汇总，返回首页和刷新都能找到该表。重复入表仍只有一份成员记录。此时显示 **1 人已填写**。B 只存备注仍是 **1**；至少标注一个日期并提交后是 **2**；清空全部状态并保存后恢复为 **1**，表仍在 B 的列表。B 可看同表成员昵称和逐日标注，不能编辑活动。另在同一会话两个标签页验证旧草稿返回 409。
+6. 平台验收通过后按现有部署脚本发布同一提交。本批验收使用口令入口；微信分享卡片、一键登录及游客记录绑定安排在第二批。
+
+本地复验可运行 `pnpm test`、`pnpm build:server` 和 `node --test server/tests/guest-flow.test.cjs`。后一个测试使用真实 NestJS HTTP 入口和临时 PostgREST 测试替身，可离线验证权限和统计，平台迁移及数据库约束需在 TRAE 实测。
 
 ## 导入并验收 T4
 
@@ -31,26 +42,27 @@
 
 ## T5 已实现接口契约（扣子平台集成数据库）
 
-上述边界已全部在扣子平台落地。后端 NestJS 代码位于 `server/src/polls/`，全局前缀 `/api`（与 `src/network.ts` 的 `PROJECT_DOMAIN + '/api/...'` 对应）。`main.ts` 的 `HttpStatusInterceptor` 已将 POST 默认 201 统一改为 200。
+下表是本批部署后的接口。NestJS 代码位于 `server/src/polls/`，全局前缀 `/api`（与 `src/network.ts` 的 `PROJECT_DOMAIN + '/api/...'` 对应）。`main.ts` 的 `HttpStatusInterceptor` 将 POST 默认 201 改为 200。
 
-- **请求头**：除无需身份的 `/api/hello`、`/api/health` 外，业务接口都需带 `x-guest-id`（匹配 `^[A-Za-z0-9_-]{6,64}$`，前端生成 `guest-` + 32 位 hex）。缺失或格式非法返回 **400**。
+- **请求头**：`/api/hello`、`/api/health` 和 `POST /api/profile/guest` 可匿名访问。其他业务接口使用 `Authorization: Bearer <游客令牌>`，缺失或无效返回 **401**。服务端使用安全随机数签发令牌，数据库只保存摘要，前端只将令牌存于本机（`schedule-voter2.guest-token.v1`，存储不可用时留在会话内存）。
 - **成功响应**：HTTP 200，body 为 `{ "status": "success", "data": ... }`。
-- **错误语义**：参数不合法 **400**（`message` 为中文原因或数组）；非发起人调用 `edit` 返回 **403**；写接口目标不存在（`saveAnswers`/`edit` 找不到表或本人成员记录）返回 **404**；版本冲突（`expectedVersion` 与服务端当前 `answerVersion`/`editVersion` 不一致，或底层 CAS 并发失败）返回 **409**；口令查询超过每身份 30 次/分钟返回 **429**。
+- **错误语义**：参数不合法 **400**；未加入的人提交答卷或普通成员编辑活动返回 **403**；写入的目标表不存在返回 **404**；版本不一致或底层 CAS 并发失败返回 **409**；口令查询超过每身份 30 次/分钟返回 **429**。
 
 | 方法 | 路径 | 请求体（JSON） | 返回 `data` | 说明 |
 | --- | --- | --- | --- | --- |
-| GET | `/api/profile` | 无 | `{ id, nickname }` | 首次访问自动建档，默认昵称「临时访客」 |
+| POST | `/api/profile/guest` | 无 | `{ token }` | 建立访客会话，默认昵称「临时访客」；响应禁止缓存 |
+| GET | `/api/profile` | 无 | `{ id, nickname }` | 读取当前访客档案 |
 | POST | `/api/profile/rename` | `{ nickname }` | `{ id, nickname }` | 校验 trim 后 1–20 字符；同步更新本人所有成员记录昵称 |
 | GET | `/api/polls` | 无 | `PollListItem[]` | 仅含本人发起或已加入的表，按 `createdAt` 降序，摘要按已提交成员计算 |
 | POST | `/api/polls` | `{ title, note?, candidateDates }` | `PollListItem` | 校验标题非空且长度 ≤32、备注 trim 后 ≤60 字、日期合法非空且为 `YYYY-MM-DD`；随机生成唯一 6 位 `code`，`is_demo=false`；自动成为成员但尚未提交答卷 |
-| GET | `/api/polls/by-code/:code` | 路径参数 `code` | `PollListItem \| null` | 6 位数字字符串精确匹配；不存在（含非 6 位数字）返回 `data: null`，不抛 404 |
-| POST | `/api/polls/join` | `{ code }` | `PollListItem \| null` | 幂等加入（重复加入返回已有记录）；编号不存在返回 `data: null` |
-| GET | `/api/polls/:id/summary` | 无 | `PollListItem` | 单表摘要（同 `list` 元素结构）；找不到返回 `data: null` |
-| GET | `/api/polls/:id` | 无 | `PollDetail` | 同 `PollListItem` 外加 `members`、`dateTags`、`answerVersion`、`editVersion`；持有 id 即可读取详情（首页 `list` 只列本人发起或加入的表），找不到返回 `data: null` |
-| POST | `/api/polls/:id/answers` | `{ answers, notes?, expectedVersion }` | `PollDetail` | 整份替换本人答卷；表不存在返回 **404**。状态仅 `free/tentative/busy` 且日期属于候选日期，单条备注 ≤60 字（trim 后为空则不存）。若本人尚未是成员，只要 `expectedVersion` 匹配未答卷版本（`computeAnswerVersion(id, {}, {})`）就直接建档为成员，首次提交的初始 `expectedVersion` 取 `getDetail` 返回值即可 |
+| GET | `/api/polls/by-code/:code` | 路径参数 `code` | `PollListItem \| null` | 按 6 位数字字符串查询摘要，找不到返回 `data: null`；首页的口令入口直接调用 `join` |
+| POST | `/api/polls/join` | `{ code }` | `PollListItem \| null` | 口令匹配即写入成员记录，表出现在访客列表中；重复加入保留原答卷，找不到返回 `data: null` |
+| GET | `/api/polls/:id/summary` | 无 | `PollListItem \| null` | 已加入成员可读摘要；无权限或找不到返回 `data: null` |
+| GET | `/api/polls/:id` | 无 | `PollDetail \| null` | 已加入成员可读详情；无权限或找不到返回 `data: null` |
+| POST | `/api/polls/:id/answers` | `{ answers, notes?, expectedVersion }` | `PollDetail` | 已加入成员可整份替换本人答卷，状态仅 `free/tentative/busy` 且日期属于候选日期，单条备注 ≤60 字。首次和后续提交均透传最近一次详情的 `answerVersion` |
 | POST | `/api/polls/:id/edit` | `{ title, note?, addedDates, expectedVersion }` | `PollDetail` | 表不存在 **404**；非发起人 **403**；`expectedVersion` 与当前 `editVersion` 不符 **409**；校验标题/备注/追加日期后按 `edit_version` CAS 更新并合并排序 `addedDates` |
 
-注：字段命名与 `src/types/poll.ts` 完全一致（`candidateDates`、`dateTags`、`createdByMe`、`isDemo`、`memberCount`、`submittedCount`、`rows` 等由服务端组装为 camelCase）。版本号格式与本地仓库逐字相同：`answerVersion = JSON.stringify([memberId, Object.entries(answers).sort(), Object.entries(notes).sort()])`，`editVersion = JSON.stringify([ownerId, title, note])`。前端只透传服务端返回的版本字符串，不自行拼装。`answer_version`/`edit_version` 整数列用于数据库层原子条件更新（CAS），防并发同时写入相同文本时覆盖日期或备注。
+详情的 `members[].id` 是该表的公开成员行 ID。`answerVersion` 是本人答卷的版本字符串，`editVersion` 仅返回给发起人；远程仓库只透传版本，数据库按整数列做 CAS。`memberCount` 表示已加入人数，`submittedCount` 表示当前有至少一个日期状态的人数。推荐、各日分母和全员有空都以 `submittedCount` 为准。
 
 ### 前端切换与本地/云端隔离
 

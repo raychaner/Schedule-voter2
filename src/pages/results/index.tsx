@@ -268,7 +268,7 @@ export default function ResultsPage() {
       setPoll(updated); setDraft(ownAnswers(updated)); setDraftNotes(ownNotes(updated)); setEditOpen(false)
       void Taro.showToast({ title: "已保存修改", icon: "success" })
     } catch (error) {
-      if (error instanceof PollConflictError) setConflict("另一页面已修改主题或活动备注。本页输入仍在。取消本次编辑后，可查看最新版本。")
+      if (error instanceof PollConflictError) setConflict("另一页面已修改统计表。本页输入仍在。取消本次编辑后，可查看最新版本。")
       else toast("修改失败，已保留输入，请重试")
     }
     finally { editLock.current = false; setEditSaving(false) }

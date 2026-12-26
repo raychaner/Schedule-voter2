@@ -9,6 +9,7 @@ export const healthCheck = pgTable("health_check", {
 export const pollProfiles = pgTable("poll_profiles", {
 	id: varchar("id", { length: 64 }).primaryKey(),
 	nickname: varchar("nickname", { length: 20 }).notNull(),
+	guestTokenHash: varchar("guest_token_hash", { length: 64 }).unique(),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 });

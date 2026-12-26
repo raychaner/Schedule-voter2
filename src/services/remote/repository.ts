@@ -2,35 +2,11 @@ import Taro from '@tarojs/taro'
 import { Network } from '../../network'
 import { PollConflictError, type CreatePollInput, type DateAnswers, type DateNotes, type EditPollInput, type IdentityRepository, type LocalIdentity, type PollDetail, type PollListItem, type PollRepository } from '../../types/poll'
 
-const GUEST_ID_KEY = 'schedule-voter2.guest-id.v1'
-const GUEST_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/
+const GUEST_TOKEN_KEY = 'schedule-voter2.guest-token.v1'
+const GUEST_TOKEN_PATTERN = /^[a-f0-9]{64}$/
 
-let memoryGuestId: string | null = null
-
-export function getRemoteGuestId(): string {
-  if (memoryGuestId && GUEST_ID_PATTERN.test(memoryGuestId)) return memoryGuestId
-  try {
-    const stored = Taro.getStorageSync(GUEST_ID_KEY)
-    if (typeof stored === 'string' && GUEST_ID_PATTERN.test(stored)) {
-      memoryGuestId = stored
-      return stored
-    }
-  } catch {
-    // Storage unavailable: fall back to an in-memory guest identity for this session.
-  }
-  const bytes = new Uint8Array(16)
-  const webCrypto = typeof globalThis !== 'undefined' ? (globalThis as { crypto?: Crypto }).crypto : undefined
-  if (webCrypto && typeof webCrypto.getRandomValues === 'function') webCrypto.getRandomValues(bytes)
-  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
-  const next = 'guest-' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
-  memoryGuestId = next
-  try {
-    Taro.setStorageSync(GUEST_ID_KEY, next)
-  } catch {
-    // Keep the in-memory identity even if persistence is blocked.
-  }
-  return next
-}
+let guestToken: string | undefined
+let pendingGuest: Promise<string> | undefined
 
 function extractMessage(payload: unknown, fallback: string): string {
   if (payload && typeof payload === 'object') {
@@ -41,29 +17,71 @@ function extractMessage(payload: unknown, fallback: string): string {
   return fallback
 }
 
-async function request<T>(method: 'GET' | 'POST', url: string, data?: Record<string, unknown>): Promise<T> {
-  let response
+async function send(method: 'GET' | 'POST', url: string, data?: Record<string, unknown>, token?: string) {
   try {
-    response = await Network.request({
+    return await Network.request({
       url,
       method,
       data,
       timeout: 20000,
       header: {
-        'x-guest-id': getRemoteGuestId(),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
       },
     })
-  } catch (error) {
-    console.error('[remote-repository] network error', method, url, error)
+  } catch {
     throw new Error('网络连接失败，请稍后重试')
   }
+}
+
+async function restoreOrCreateGuest(): Promise<string> {
+  try {
+    const stored = Taro.getStorageSync(GUEST_TOKEN_KEY)
+    if (typeof stored === 'string' && GUEST_TOKEN_PATTERN.test(stored)) return stored
+  } catch {
+    // Use a session-only guest when local storage is unavailable.
+  }
+  const response = await send('POST', '/api/profile/guest', {})
+  const payload = response.data as { status?: string; data?: { token?: unknown } } | undefined
+  const token = payload?.data?.token
+  if (response.statusCode !== 200 || payload?.status !== 'success' || typeof token !== 'string' || !GUEST_TOKEN_PATTERN.test(token)) {
+    throw new Error('无法建立访客会话，请稍后重试')
+  }
+  try { Taro.setStorageSync(GUEST_TOKEN_KEY, token) } catch { /* Keep the token in memory for this session. */ }
+  return token
+}
+
+async function getGuestToken(): Promise<string> {
+  if (guestToken) return guestToken
+  if (!pendingGuest) {
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
+    const restore = locks ? locks.request(GUEST_TOKEN_KEY, restoreOrCreateGuest) : restoreOrCreateGuest()
+    pendingGuest = restore.then(token => { guestToken = token; return token }).finally(() => { pendingGuest = undefined })
+  }
+  return pendingGuest
+}
+
+function forgetGuest(token: string) {
+  if (guestToken === token) guestToken = undefined
+  try {
+    if (Taro.getStorageSync(GUEST_TOKEN_KEY) === token) Taro.removeStorageSync(GUEST_TOKEN_KEY)
+  } catch { /* The in-memory token has already been cleared. */ }
+}
+
+async function request<T>(method: 'GET' | 'POST', url: string, data?: Record<string, unknown>): Promise<T> {
+  let token = await getGuestToken()
+  let response = await send(method, url, data, token)
+  if (response.statusCode === 401 && url === '/api/profile') {
+    forgetGuest(token)
+    token = await getGuestToken()
+    response = await send(method, url, data, token)
+  }
+  if (response.statusCode === 401) forgetGuest(token)
 
   const statusCode = response.statusCode
   const body: any = response.data
   if (statusCode === 409 || body?.code === 'CONFLICT') throw new PollConflictError()
   if (statusCode < 200 || statusCode >= 300 || body?.status !== 'success') {
-    console.error('[remote-repository] request failed', method, url, statusCode, body?.message ?? '')
     throw new Error(extractMessage(body, '请求失败，请稍后重试'))
   }
   return body.data as T

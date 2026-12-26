@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto'
+import { createHash, randomBytes, randomUUID } from 'crypto'
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
 import { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../storage/database/supabase-client'
@@ -56,12 +56,8 @@ function normalizeNickname(value: unknown): string {
   return name
 }
 
-function computeAnswerVersion(memberId: string, answers: DateAnswers, notes: DateNotes): string {
-  return JSON.stringify([memberId, Object.entries(answers ?? {}).sort(), Object.entries(notes ?? {}).sort()])
-}
-
-function computeEditVersion(row: Pick<PollRow, 'owner_id' | 'title' | 'note'>): string {
-  return JSON.stringify([row.owner_id, row.title, row.note])
+function guestTokenHash(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
 }
 
 @Injectable()
@@ -79,32 +75,23 @@ export class PollsService {
     return data
   }
 
-  private async ensureProfileRaw(profileId: string): Promise<ProfileIdentity> {
-    const client = this.client()
-    const existing = await this.run(
-      client.from('poll_profiles').select('id, nickname').eq('id', profileId).maybeSingle(),
-    )
-    if (existing) return { id: existing.id, nickname: existing.nickname }
-
-    const inserted = await client
-      .from('poll_profiles')
-      .insert({ id: profileId, nickname: DEFAULT_NICKNAME })
-      .select('id, nickname')
-      .maybeSingle()
-    if (inserted.error || !inserted.data) {
-      if (inserted.error?.code === '23505') return this.ensureProfileRaw(profileId)
-      throw new Error(inserted.error?.message || '创建身份档案失败')
-    }
-    return { id: inserted.data.id, nickname: inserted.data.nickname }
+  async createGuest(): Promise<{ token: string }> {
+    const token = randomBytes(32).toString('hex')
+    await this.run(this.client().from('poll_profiles').insert({
+      id: randomUUID(),
+      nickname: DEFAULT_NICKNAME,
+      guest_token_hash: guestTokenHash(token),
+    }))
+    return { token }
   }
 
-  async getProfile(profileId: string): Promise<ProfileIdentity> {
-    return this.ensureProfileRaw(profileId)
+  async findGuest(token: string): Promise<ProfileIdentity | null> {
+    return this.run(this.client().from('poll_profiles').select('id, nickname')
+      .eq('guest_token_hash', guestTokenHash(token)).maybeSingle())
   }
 
   async renameProfile(profileId: string, rawNickname: unknown): Promise<ProfileIdentity> {
     const nickname = normalizeNickname(rawNickname)
-    await this.ensureProfileRaw(profileId)
     const client = this.client()
     const updatedAt = new Date().toISOString()
     await this.run(
@@ -154,8 +141,13 @@ export class PollsService {
   }
 
   private async fetchPollRowById(id: string): Promise<PollRow | null> {
-    const row = await this.run(this.client().from('polls').select('*').eq('id', id).maybeSingle())
+    const row = await this.run(this.client().from('polls').select('*').eq('id', id).eq('is_demo', false).maybeSingle())
     return (row as PollRow | null) ?? null
+  }
+
+  private async findMembership(pollId: string, profileId: string): Promise<PollMemberRow | null> {
+    return this.run(this.client().from('poll_members').select('*')
+      .eq('poll_id', pollId).eq('member_id', profileId).maybeSingle())
   }
 
   private async fetchPollRowByCode(code: string): Promise<PollRow | null> {
@@ -171,7 +163,7 @@ export class PollsService {
     const members: PollMember[] = rows.map(m => {
       const notes = (m.notes ?? {}) as DateNotes
       return {
-        id: m.member_id,
+        id: m.id,
         name: m.member_id === identity.id ? `${identity.nickname}(我)` : m.nickname,
         isMe: m.member_id === identity.id,
         submitted: Object.keys(m.answers ?? {}).length > 0,
@@ -198,8 +190,8 @@ export class PollsService {
       members,
       allFreeDays: 0,
       previews: [],
-      answerVersion: computeAnswerVersion(identity.id, myRow?.answers ?? {}, myRow?.notes ?? {}),
-      editVersion: computeEditVersion(p),
+      ...(myRow ? { answerVersion: String(myRow.answer_version) } : {}),
+      ...(p.owner_id === identity.id ? { editVersion: String(p.edit_version) } : {}),
     }
 
     // Aggregations only count submitted members; every one must explicitly mark free.
@@ -238,8 +230,7 @@ export class PollsService {
     return item
   }
 
-  async list(profileId: string): Promise<PollListItem[]> {
-    const identity = await this.ensureProfileRaw(profileId)
+  async list(identity: ProfileIdentity): Promise<PollListItem[]> {
     const client = this.client()
     const joinedMemberships = await this.run(
       client.from('poll_members').select('poll_id').eq('member_id', identity.id).order('created_at', { ascending: false }).range(0, PAGE_SIZE - 1),
@@ -281,60 +272,45 @@ export class PollsService {
     this.codeLookups.set(profileId, recent)
   }
 
-  async findByCode(code: string, profileId: string): Promise<PollListItem | null> {
-    this.assertCodeRateLimit(profileId)
+  async findByCode(code: string, identity: ProfileIdentity): Promise<PollListItem | null> {
+    this.assertCodeRateLimit(identity.id)
     if (!/^\d{6}$/.test(code)) return null
-    const identity = await this.ensureProfileRaw(profileId)
     const p = await this.fetchPollRowByCode(code)
     if (!p) return null
     const memberRows = await this.fetchMemberRowsByPollIds([p.id])
     return this.toListItem(p, memberRows, identity)
   }
 
-  async join(code: string, profileId: string): Promise<PollListItem | null> {
-    this.assertCodeRateLimit(profileId)
+  async join(code: string, identity: ProfileIdentity): Promise<PollListItem | null> {
+    this.assertCodeRateLimit(identity.id)
     if (!/^\d{6}$/.test(code)) return null
-    const identity = await this.ensureProfileRaw(profileId)
     const p = await this.fetchPollRowByCode(code)
     if (!p) return null
-    const client = this.client()
-    const mine = await this.run(
-      client.from('poll_members').select('id').eq('poll_id', p.id).eq('member_id', identity.id).maybeSingle(),
-    )
-    if (!mine) {
-      const inserted = await client.from('poll_members').insert({
-        id: randomUUID(),
-        poll_id: p.id,
-        member_id: identity.id,
-        nickname: identity.nickname,
-        answers: {},
-        notes: {},
-        answer_version: 0,
-      }).select('id')
-      if (inserted.error && inserted.error.code !== '23505') throw new Error(inserted.error.message)
-    }
+    await this.run(this.client().from('poll_members').upsert({
+      poll_id: p.id,
+      member_id: identity.id,
+      nickname: identity.nickname,
+    }, { onConflict: 'poll_id,member_id', ignoreDuplicates: true }))
     return this.toListItem(p, await this.fetchMemberRowsByPollIds([p.id]), identity)
   }
 
-  async findById(id: string, profileId: string): Promise<PollListItem | null> {
-    const detail = await this.getDetail(id, profileId)
+  async findById(id: string, identity: ProfileIdentity): Promise<PollListItem | null> {
+    const detail = await this.getDetail(id, identity)
     if (!detail) return null
     const { members: _members, dateTags: _tags, answerVersion: _av, editVersion: _ev, ...item } = detail
     return item
   }
 
-  async getDetail(id: string, profileId: string): Promise<PollDetail | null> {
-    const identity = await this.ensureProfileRaw(profileId)
+  async getDetail(id: string, identity: ProfileIdentity): Promise<PollDetail | null> {
     const p = await this.fetchPollRowById(id)
-    if (!p) return null
+    if (!p || !await this.findMembership(id, identity.id)) return null
     return this.buildDetail(p, await this.fetchMemberRowsByPollIds([p.id]), identity)
   }
 
-  async create(input: CreatePollInput, profileId: string): Promise<PollListItem> {
+  async create(input: CreatePollInput, identity: ProfileIdentity): Promise<PollListItem> {
     if (!isRecord(input)) throw new BadRequestException('参数格式无效')
     const error = this.validateCreateInput(input, input.candidateDates)
     if (error) throw new BadRequestException(error)
-    const identity = await this.ensureProfileRaw(profileId)
     const client = this.client()
 
     let pollRow: PollRow | null = null
@@ -391,19 +367,14 @@ export class PollsService {
     answers: unknown,
     notes: unknown,
     expectedVersion: string | undefined,
-    profileId: string,
+    identity: ProfileIdentity,
   ): Promise<PollDetail> {
-    const identity = await this.ensureProfileRaw(profileId)
     const p = await this.fetchPollRowById(id)
     if (!p) throw new NotFoundException('未找到统计表')
 
-    const client = this.client()
-    const currentRow = (await this.run(
-      client.from('poll_members').select('*').eq('poll_id', id).eq('member_id', identity.id).maybeSingle(),
-    )) as PollMemberRow | null
-
-    const currentVersion = computeAnswerVersion(identity.id, currentRow?.answers ?? {}, currentRow?.notes ?? {})
-    if (currentVersion !== expectedVersion) throw new ConflictException('另一页面已保存答卷')
+    const currentRow = await this.findMembership(id, identity.id)
+    if (!currentRow) throw new ForbiddenException('请先使用口令加入统计表')
+    if (String(currentRow.answer_version) !== expectedVersion) throw new ConflictException('另一页面已保存答卷')
 
     if (!isRecord(answers)) throw new BadRequestException('日期或标注状态无效')
     const allowed = new Set<string>(p.candidate_dates)
@@ -425,48 +396,26 @@ export class PollsService {
       if (note.trim()) cleanNotes[key] = note.trim()
     }
 
-    const updatedAt = new Date().toISOString()
-    if (currentRow) {
-      const updated = await this.run(
-        client
-          .from('poll_members')
-          .update({
-            nickname: identity.nickname,
-            answers: clean,
-            notes: cleanNotes,
-            answer_version: currentRow.answer_version + 1,
-            updated_at: updatedAt,
-          })
-          .eq('id', currentRow.id)
-          .eq('answer_version', currentRow.answer_version)
-          .select('id'),
-      )
-      if (!(updated as unknown[]).length) throw new ConflictException('另一页面已保存答卷')
-    } else {
-      const inserted = await client.from('poll_members').insert({
-        id: randomUUID(),
-        poll_id: id,
-        member_id: identity.id,
-        nickname: identity.nickname,
+    const updated = await this.run(this.client().from('poll_members')
+      .update({
         answers: clean,
         notes: cleanNotes,
-        answer_version: 1,
-      }).select('id')
-      if (inserted.error) {
-        if (inserted.error.code === '23505') throw new ConflictException('另一页面已保存答卷')
-        throw new Error(inserted.error.message)
-      }
-    }
+        answer_version: currentRow.answer_version + 1,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', currentRow.id)
+      .eq('answer_version', currentRow.answer_version)
+      .select('id'))
+    if (!updated?.length) throw new ConflictException('另一页面已保存答卷')
 
-    return (await this.getDetail(id, profileId))!
+    return (await this.getDetail(id, identity))!
   }
 
-  async edit(id: string, input: EditPollInput, expectedVersion: string | undefined, profileId: string): Promise<PollDetail> {
-    const identity = await this.ensureProfileRaw(profileId)
+  async edit(id: string, input: EditPollInput, expectedVersion: string | undefined, identity: ProfileIdentity): Promise<PollDetail> {
     const p = await this.fetchPollRowById(id)
     if (!p) throw new NotFoundException('未找到统计表')
-    if (p.owner_id !== identity.id) throw new ForbiddenException('只有发起人可以编辑')
-    if (computeEditVersion(p) !== expectedVersion) throw new ConflictException('另一页面已修改主题或活动备注')
+    if (p.owner_id !== identity.id || !await this.findMembership(id, identity.id)) throw new ForbiddenException('只有发起人可以编辑')
+    if (String(p.edit_version) !== expectedVersion) throw new ConflictException('另一页面已修改统计表')
     if (!isRecord(input) || !Array.isArray(input.addedDates) || !input.addedDates.every(d => typeof d === 'string' && isDateKey(d))) {
       throw new BadRequestException('候选日期无效')
     }
@@ -488,7 +437,7 @@ export class PollsService {
         .eq('edit_version', p.edit_version)
         .select('id'),
     )
-    if (!(updated as unknown[]).length) throw new ConflictException('另一页面已修改主题或活动备注')
-    return (await this.getDetail(id, profileId))!
+    if (!updated?.length) throw new ConflictException('另一页面已修改统计表')
+    return (await this.getDetail(id, identity))!
   }
 }
