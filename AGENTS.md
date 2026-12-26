@@ -22,7 +22,13 @@
 - **前端网络与身份**：远程仓库通过 `src/network.ts` 的 `Network.request` 请求 `/api/...`。应用会话由服务端签发并通过 `Authorization: Bearer` 使用，本机存储键 `schedule-voter2.guest-token.v1`，存储不可用时留在会话内存。数据库只存令牌摘要，档案 ID 和公开成员行 ID 与令牌分离。服务端据已验证的会话计算 `isMe`、`createdByMe` 和编辑权限。微信登录走 `wx.login` 与服务端 `code2Session`，`WECHAT_APP_ID`、`WECHAT_APP_SECRET` 由平台服务端变量管理。
 - **后端模块**：NestJS 代码在 `server/src/polls/`，全局前缀 `/api`，契约见 [TRAE 接棒](TRAE接棒.md)。后端独立维护 `polls.types.ts`，不 import 前端 `src/*`。普通 CRUD 使用 Supabase `.from()`；涉及多表事务的微信绑定使用 Supabase RPC `link_poll_wechat`。会话无效返回 401；参数错误、非成员提交或非发起人编辑、写目标不存在、版本冲突、口令限流依次为 400、403、404、409、429。通过 ID 查询的摘要与详情限已加入成员，找不到或无访问权限返回 200 且 `data: null`。前端把 409 映射为 `PollConflictError`。
 - **数据库与 RLS**：schema 在 `server/src/storage/database/schema.ts`（`poll_profiles`、`polls`、`poll_members`、`poll_wechat_sessions`，另保留平台 `health_check`；目录内只放 `schema.ts` 和官方 `supabase-client.ts`）。用 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts` 同步表结构，再执行 `server/migrations/link-poll-wechat.sql`。业务四表保持 RLS 开启且无 policy，绑定函数仅对 `service_role` 开放。Supabase 环境变量由平台官方加载器读取。
+  - **踩坑**：`coze-coding-ai db upgrade` 在本环境未实际写入目标库（四张表与新列均无变化），改为用等价 SQL 同步后再用 `information_schema` 核对。改表结构后务必核对实际列，不要凭命令成功就认为已升级。`server/migrations/link-poll-wechat.sql` 用带 filter 的 `pg` 客户端执行，脚本在 `begin/commit` 内可整体提交。
+  - **绑定合并语义**：`link_poll_wechat` 把同 openid 的另一台设备游客档案合并进微信账号，删除游客档案、成员行迁移到账号、统计表属主转移、签发新会话令牌；同一 openid 再次绑定返回 `expired`；冲突标注由 `p_preference`（`guest`/`wechat`）决定保留哪一侧，无偏好且有冲突时返回 `conflict` 与冲突数。
+
 - **并发与汇总一致性**：远程 `answerVersion`/`editVersion` 是服务端版本字符串，前端只透传或比较相等。数据库用整数列 `answer_version`/`edit_version` 做 CAS 防并发覆盖。已提交成员某天未标计为未回答；备注与昵称由服务端校验长度（昵称 1–20，整体备注与逐日备注 ≤60）。
 - **微信头像与昵称**：登录和资料填写各自可选。「我的」可从相册上传头像，也可用微信 `chooseAvatar` 选择当前微信头像。后端只保存归一化的小头像，已加入同一表的成员能在统计表卡片、详情成员列表、逐日列表及浮窗看到。头像可替换、移除。昵称用原生 `type="nickname"` 或手动填写，确认后对同表成员可见。
 - **登录同意与首次设置**：「我的」在微信登录按钮下提供默认未勾选的《用户协议》和《隐私政策》复选框与可阅读入口。未勾选时点登录，弹窗提供协议链接与「暂不登录」「同意并登录」，协议正文由用户点链接查看。用户确认同意后先调用 `wx.requirePrivacyAuthorize`，使用微信官方隐私授权，再调用 `wx.login`。首次成功绑定由服务端返回 `firstLogin`，打开可跳过的资料设置；微信头像或相册上传在用户确认保存后才上传，昵称可用微信原生建议或手填。拒绝微信授权仍可使用游客模式。
+- **登录弹窗内的协议链接打开内置正文**：弹窗里的《用户协议》《隐私政策》都打开小程序内置正文（`policies` 摘要），不跳微信官方隐私指引；关闭正文回到弹窗，勾选与登录态不变。「我的」页的「隐私政策」保留 `wx.openPrivacyContract` 打开后台正式指引的合规入口。
+- **微信登录在 H5 不可用**：`canLogin` 要求 `dataMode === 'remote' && Taro.getEnv() === WEAPP`，H5 预览里没有登录入口，这是设计而非缺陷。微信路径的交互断言依赖 `tests/taro-pages.test.cjs`（用 `ENV_TYPE.WEAPP` 打桩），真机行为需在微信开发者工具或真机复验。
+
 - **T6 提审前合规待办**：MP 后台隐私指引需声明可选登录使用的微信账号标识、用户主动选用的云端头像、昵称、日期标注与备注的用途、存储期限和联系方式。配置后端 HTTPS `request` 与 `downloadFile` 合法域名，按实际 AppID `wxaac13a36f4640254` 核对类目、备案及隐私指引生效状态，并用真机验收游客、原生分享、登录和资料填写。

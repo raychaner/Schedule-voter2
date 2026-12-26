@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
-import { Checkbox, CheckboxGroup, Label, View, Text, Image, Form, ScrollView } from "@tarojs/components"
+import { Checkbox, CheckboxGroup, View, Text, Image, Form, ScrollView } from "@tarojs/components"
+import { Label } from "@/components/ui/label"
 import Taro, { useDidShow } from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { PollCard } from "../../components/poll-card"
@@ -187,7 +188,7 @@ export default function HomePage() {
     finally { renameLock.current = false; setRenaming(false) }
   }
   function closeNickname() { if (!renameLock.current) setNicknameOpen(false) }
-  const agreementLinks = <><Text className="policy-link terms-link" aria-role="button" onClick={() => setPolicy("terms")}>《用户协议》</Text><Text>和</Text><Text className="policy-link privacy-link" aria-role="button" onClick={() => { void showPrivacyPolicy() }}>《隐私政策》</Text></>
+  const agreementLinks = <><Text className="policy-link terms-link" aria-role="button" onClick={() => setPolicy("terms")}>《用户协议》</Text><Text>和</Text><Text className="policy-link privacy-link" aria-role="button" onClick={() => setPolicy("privacy")}>《隐私政策》</Text></>
   const nicknameFields = <>
     <View className="modal-heading"><Text>修改标注显示昵称</Text><View className="modal-close" onClick={closeNickname}>×</View></View>
     <View className="join-field">

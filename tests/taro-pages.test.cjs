@@ -1,6 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const path = require('node:path')
 const Module = require('node:module')
 const ts = require('typescript')
 const { taroStorage } = require('./storage-stub.cjs')
@@ -21,6 +22,7 @@ const reactHooks = {
   },
   useEffect() { active.cursor++ },
   useMemo(factory) { active.cursor++; return factory() },
+  forwardRef(render) { return render },
 }
 const notices = [], routes = []
 let failRedirect = false, failNavigate = false
@@ -44,6 +46,12 @@ Module._load = function (id, ...args) {
   if (id === 'react/jsx-runtime') {
     const element = (type, props, key) => ({ type, props, key })
     return { jsx: element, jsxs: element }
+  }
+  if (id.startsWith('@/')) {
+    const base = path.join(__dirname, '..', 'src', id.slice(2))
+    const resolved = [base, base + '.ts', base + '.tsx', path.join(base, 'index.ts'), path.join(base, 'index.tsx')].find(p => fs.existsSync(p) && fs.statSync(p).isFile())
+    if (!resolved) throw new Error(`Cannot resolve alias import: ${id}`)
+    return originalLoad.call(this, resolved, ...args)
   }
   return originalLoad.call(this, id, ...args)
 }
@@ -163,21 +171,24 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
     assert.ok(find(h, 'agreement-modal'))
     walk(find(h, 'agreement-modal'), n => n.props.className?.includes('privacy-link')).props.onClick()
     await tick()
-    assert.deepEqual(flow, ['open-privacy'])
+    assert.ok(find(h, 'policy-modal'))
+    find(h, 'policy-modal').props.children[2].props.children.props.onClick()
+    assert.ok(find(h, 'agreement-modal'))
+    assert.deepEqual(flow, [])
     click(h, 'agreement-cancel')
     assert.equal(walk(h.render(), n => n.props.className?.includes('agreement-modal')), undefined)
     assert.equal(walk(h.render(), n => n.type === 'Checkbox').props.checked, false)
-    assert.deepEqual(flow, ['open-privacy'])
+    assert.deepEqual(flow, [])
     click(h, 'primary-button')
     click(h, 'agreement-confirm'); await tick()
     assert.equal(walk(h.render(), n => n.type === 'Checkbox').props.checked, true)
     assert.match(find(h, 'login-error').props.children, /未能完成隐私授权/)
-    assert.deepEqual(flow, ['open-privacy', 'privacy'])
+    assert.deepEqual(flow, ['privacy'])
     find(h, 'login-agreement').props.onChange({ detail: { value: [] } })
     allowPrivacy = true
     click(h, 'primary-button'); await tick()
     click(h, 'agreement-confirm'); await tick()
-    assert.deepEqual(flow, ['open-privacy', 'privacy', 'privacy', 'login'])
+    assert.deepEqual(flow, ['privacy', 'privacy', 'login'])
     assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
     assert.equal(find(h, 'profile-name').props.children, '游客昵称')
 
