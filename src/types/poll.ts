@@ -6,6 +6,8 @@ export const DATE_NOTE_LIMIT = 60
 
 export class PollConflictError extends Error {}
 
+export interface MemberAvatar { memberId: string; revision: string }
+
 export interface PollMember {
   id: string
   name: string
@@ -14,6 +16,7 @@ export interface PollMember {
   submitted: boolean
   answers: DateAnswers
   notes?: DateNotes
+  avatarRevision?: string
 }
 
 export interface PollPreview {
@@ -30,6 +33,7 @@ export interface PollListItem {
   code: string
   title: string
   creator: string
+  creatorAvatar?: MemberAvatar
   createdByMe: boolean
   submittedCount: number
   memberCount: number
@@ -76,7 +80,7 @@ export interface PollRepository {
   edit(id: string, input: EditPollInput, expectedVersion: string | undefined): Promise<PollDetail>
 }
 
-export interface LocalIdentity { id: string; nickname: string; wechatLinked?: boolean }
+export interface LocalIdentity { id: string; nickname: string; wechatLinked?: boolean; avatarRevision?: string }
 export type WechatMergePreference = 'guest' | 'wechat'
 export type WechatLoginResult =
   | { status: 'linked'; profile: LocalIdentity }
@@ -86,4 +90,5 @@ export interface IdentityRepository {
   rename(nickname: string): Promise<LocalIdentity>
   linkWechat?(code: string, preference?: WechatMergePreference): Promise<WechatLoginResult>
   logoutWechat?(): Promise<void>
+  updateAvatar?(image: string | null): Promise<{ avatarRevision: string | null }>
 }

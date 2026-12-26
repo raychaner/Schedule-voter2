@@ -1,44 +1,12 @@
 import Taro from '@tarojs/taro'
 
-const avatarKey = (profileId: string) => `schedule-voter2.wechat-avatar.v1.${profileId}`
-
-export function readWechatAvatar(profileId: string): string {
-  try {
-    const path = Taro.getStorageSync(avatarKey(profileId))
-    if (typeof path !== 'string' || !path) return ''
-    Taro.getFileSystemManager().accessSync(path)
-    return path
-  } catch {
-    return ''
-  }
-}
-
-export async function saveWechatAvatar(profileId: string, tempFilePath: string): Promise<string> {
+export async function readAvatarUpload(filePath: string): Promise<string> {
+  const compressed = await Taro.compressImage({ src: filePath, quality: 75, compressedWidth: 384 }).catch(() => null)
   const fs = Taro.getFileSystemManager()
-  const previous = readWechatAvatar(profileId)
-  const path = await new Promise<string>((resolve, reject) => fs.saveFile({
-    tempFilePath,
-    success: result => resolve(result.savedFilePath),
-    fail: reject,
+  return new Promise<string>((resolve, reject) => fs.readFile({
+    filePath: compressed?.tempFilePath || filePath,
+    encoding: 'base64',
+    success: ({ data }) => typeof data === 'string' && data ? resolve(data) : reject(new Error('无法读取图片')),
+    fail: () => reject(new Error('无法读取图片')),
   }))
-  try {
-    Taro.setStorageSync(avatarKey(profileId), path)
-  } catch (error) {
-    fs.unlink({ filePath: path })
-    throw error
-  }
-  if (previous && previous !== path) fs.unlink({ filePath: previous })
-  return path
-}
-
-export async function clearWechatAvatar(profileId: string): Promise<void> {
-  const path = readWechatAvatar(profileId)
-  if (path) {
-    await new Promise<void>((resolve, reject) => Taro.getFileSystemManager().unlink({
-      filePath: path,
-      success: () => resolve(),
-      fail: reject,
-    }))
-  }
-  Taro.removeStorageSync(avatarKey(profileId))
 }

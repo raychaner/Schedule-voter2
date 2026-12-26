@@ -6,13 +6,13 @@
 
 1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。保留现有 Supabase 服务端变量，并设置 `WECHAT_APP_ID`（与小程序 `project.config.json` 一致）和 `WECHAT_APP_SECRET`（对应小程序的 AppSecret）。使用扣子平台服务端环境变量，预览和正式环境分别配置。微信登录配置缺失时，其余游客流程仍可使用。
 2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
-3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。第一批若已部署，继续执行同样的两步。新旧前端与后端应一起切换。仅执行建表不会安装登录绑定事务。
+3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。已部署旧批次仍可执行这两步，新旧前端与后端应一起切换。
 4. 在隔离的预览数据库用 `coze dev` 联调。确认 H5 代理与微信请求都能正常发送 `Authorization` 头且日志不记录凭据。新版前端首次调用 `POST /api/profile/guest`，后续请求使用同一会话。刷新后昵称与列表仍在。
 5. 用两个独立访客验收。A 创建并标注一个有空日期后提交；B 的首页起初无此表，详情也不可读。B 输入正确的六位口令后直达汇总，返回首页和刷新都能找到该表。重复入表仍只有一份成员记录。此时显示 **1 人已填写**。B 只存备注仍是 **1**；至少标注一个日期并提交后是 **2**；清空全部状态并保存后恢复为 **1**，表仍在 B 的列表。B 可看同表成员昵称和逐日标注，不能编辑活动。另在同一会话两个标签页验证旧草稿返回 409。
 6. 用同一 AppID 的微信开发者工具和真机验证分享卡片。A 在汇总页点分享，B 打开卡片直达汇总并立即出现在 B 的列表。B 此时不增加分母，提交日期状态后才计入。测试重复打开、失效邀请、未登录打开及复制口令。H5 保留复制口令，普通统计表 ID 只对已有成员开放。[Taro 分享钩子文档](https://docs.taro.zone/docs/hooks#useshareappmessage)
 7. 用微信真机验证登录。A 先作为游客发起、加入并提交答卷，在「我的」选择「微信一键登录」，确认保留记录、昵称及编辑权限。用同一微信在另一设备登录后看到同一份列表；退出一台设备不影响另一台。另用已有微信记录和本机游客重复加入同一张表，确认只统计一次。同一日期出现不同状态或备注时，确认可取消或选择保留微信/游客记录，非冲突日期均保留。核对登录失败后游客流程仍可使用。
-8. 登录后在「我的」测试微信原生头像选择与昵称填写。确认可跳过两项。选头像后退出并重开小程序，同一账号在同一设备仍能看到头像，切换账号不显示原账号头像，且头像可以移除。昵称可用微信键盘推荐值或手动填写，确认保存后同表成员可以看到，游客仍可手动填昵称。头像只在本机显示，不上传，也不新增数据库迁移或环境变量。[微信头像昵称填写文档](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/userProfile.html)
-9. 核对微信后台 HTTPS `request` 域名、备案和类目。隐私指引写明可选微信登录使用的账号标识、本机头像、昵称、日期标注与备注的用途、存储期限及联系方式，验证微信隐私提示和用户取消后的行为。平台复验通过后再用现有部署脚本发布同一提交。
+8. 在微信「我的」分别测试「上传头像」与「使用当前微信头像」。后者打开微信选择器，由用户选择当前头像；更新微信头像后可再次选择，应用不会主动读取。A 保存后，已入表的 B 在首页卡片发起人、详情页成员名单、逐日列表与浮窗看到新头像，刷新后生效。同一账号换设备也能看到。未入表的访客请求头像应返回 404。删除后各处恢复默认首字。旧版仅本机保存的头像需由用户重新选择后发布。昵称填写仍可选，保存后同表可见。[微信头像昵称填写文档](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/userProfile.html)
+9. 核对微信后台将后端 HTTPS 域名同时加入 `request` 和 `downloadFile` 合法域名，以及备案和类目。隐私指引写明可选微信登录使用的账号标识、云端共享头像、昵称、日期标注与备注的用途、存储期限及联系方式，验证微信隐私提示及取消后的行为。平台复验通过后再用现有部署脚本发布同一提交。
 
 本地复验可运行 `pnpm test`、`pnpm build:server` 和 `node --test server/tests/guest-flow.test.cjs`。API 测试使用真实 NestJS HTTP 入口和临时 PostgREST 测试替身。合并事务可在空测试数据库完成两步迁移后运行 `server/tests/wechat-link.test.sql`，测试数据随事务回滚。实际微信凭证交换与原生卡片需要平台和真机复验。
 
@@ -58,12 +58,15 @@
 | POST | `/api/profile/wechat` | `{ code, preference? }` | `{ status: 'linked', token, profile }` 或 `{ status: 'conflict', conflictCount }` | 仅从游客发起，服务端通过微信 `code2Session` 校验。冲突分支不修改任何记录；选择 `guest` 或 `wechat` 后用新 `wx.login` 凭证提交 |
 | POST | `/api/profile/logout` | 无 | `null` | 撤销本设备的微信会话，其他设备的会话继续有效 |
 | POST | `/api/profile/rename` | `{ nickname }` | `{ id, nickname }` | 校验 trim 后 1–20 字符；同步更新本人所有成员记录昵称 |
+| POST | `/api/profile/avatar` | `{ image }` | `{ avatarRevision }` | 微信已登录账号可上传 base64 图片或传 `null` 移除；单张源图至多 4 MB，后端只保留不带元数据的 96×96 JPEG 缩略图 |
+| GET | `/api/profile/avatar` | 无 | JPEG | 仅可读自己的头像 |
 | GET | `/api/polls` | 无 | `PollListItem[]` | 仅含本人发起或已加入的表，按 `createdAt` 降序，摘要按已提交成员计算 |
 | POST | `/api/polls` | `{ title, note?, candidateDates }` | `PollListItem` | 校验标题非空且长度 ≤32、备注 trim 后 ≤60 字、日期合法非空且为 `YYYY-MM-DD`；随机生成唯一 6 位 `code`，`is_demo=false`；自动成为成员但尚未提交答卷 |
 | GET | `/api/polls/by-code/:code` | 路径参数 `code` | `PollListItem \| null` | 按 6 位数字字符串查询摘要，找不到返回 `data: null`；首页的口令入口直接调用 `join` |
 | POST | `/api/polls/join` | `{ code }` | `PollListItem \| null` | 口令匹配即写入成员记录，表出现在访客列表中；重复加入保留原答卷，找不到返回 `data: null` |
 | GET | `/api/polls/:id/summary` | 无 | `PollListItem \| null` | 已加入成员可读摘要；无权限或找不到返回 `data: null` |
 | GET | `/api/polls/:id` | 无 | `PollDetail \| null` | 已加入成员可读详情；无权限或找不到返回 `data: null` |
+| GET | `/api/polls/:id/members/:memberId/avatar` | 无 | JPEG | 仅同表成员可读；成员行 ID 来自当前表，未加入或头像不存在返回 404 |
 | POST | `/api/polls/:id/answers` | `{ answers, notes?, expectedVersion }` | `PollDetail` | 已加入成员可整份替换本人答卷，状态仅 `free/tentative/busy` 且日期属于候选日期，单条备注 ≤60 字。首次和后续提交均透传最近一次详情的 `answerVersion` |
 | POST | `/api/polls/:id/edit` | `{ title, note?, addedDates, expectedVersion }` | `PollDetail` | 表不存在 **404**；非发起人 **403**；`expectedVersion` 与当前 `editVersion` 不符 **409**；校验标题/备注/追加日期后按 `edit_version` CAS 更新并合并排序 `addedDates` |
 

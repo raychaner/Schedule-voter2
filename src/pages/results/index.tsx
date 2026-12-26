@@ -3,6 +3,7 @@ import { View, Text, Image, ScrollView, type CommonEvent } from "@tarojs/compone
 import Taro, { useDidShow, useLoad, useShareAppMessage } from "@tarojs/taro"
 import { ScheduleButton, ScheduleHeader, ScheduleInput, ScheduleTextarea } from "../../components/schedule-ui"
 import { CandidateCalendar } from "../../components/candidate-calendar"
+import { ProfileAvatar, memberAvatarPath } from "../../components/profile-avatar"
 import { backToHome, disableNativeLeaveAlert, navigationMetrics } from "../../services/platform/navigation"
 import { listenForDateHold } from "../../services/platform/date-long-press"
 import { polls, dataMode, isValidJoinCode } from "../../services/poll"
@@ -25,8 +26,14 @@ const avatarColors = ["#008378", "#855300", "#924628", "#00685f", "#3d4947", "#1
 const filters: { key: ResultFilter; label: string }[] = [{ key: "all", label: "全部日期" }, { key: "free", label: "全员有空" }, { key: "tentative", label: "有人待定" }, { key: "busy", label: "有人不行" }, { key: "unanswered", label: "未回答" }]
 const toast = (title: string) => { void Taro.showToast({ title, icon: "none" }).catch(() => {}) }
 
-function DetailRows({ date }: { date: DateSummary }) {
-  return <View className="detail-rows">{date.rows.length === 0 ? <View className="body-copy">暂无标注</View> : date.rows.map(row => <View className="detail-row" key={row.status}><View className={"row-badge status-" + row.status}><View className={"tiny-dot dot-" + row.status} />{row.label}({row.count})</View><Text className="names">{row.names}</Text></View>)}</View>
+function DetailRows({ date, pollId }: { date: DateSummary; pollId: string }) {
+  return <View className="detail-rows">{date.rows.length === 0 ? <View className="body-copy">暂无标注</View> : date.rows.map(row => <View className="detail-row" key={row.status}>
+    <View className={"row-badge status-" + row.status}><View className={"tiny-dot dot-" + row.status} />{row.label}({row.count})</View>
+    <View className="names">{row.people.map(person => <View className="detail-person" key={person.id}>
+      <ProfileAvatar name={person.name} size={32} path={memberAvatarPath(pollId, person.id, person.avatarRevision)} />
+      <Text>{person.name}{person.note ? `（${person.note}）` : ""}</Text>
+    </View>)}</View>
+  </View>)}</View>
 }
 function DateLabel({ date }: { date: DateSummary }) {
   return <View className="date-label"><Text className="section-title">{date.label}</Text>{!!date.tag && <Text className="date-tag">{date.tag}</Text>}</View>
@@ -294,10 +301,10 @@ export default function ResultsPage() {
         {mode === "summary" && <>
           <View className="overview">
             <View className="title-row"><Text className="poll-title serif">{poll.title}</Text><Text className="demo-tag">{poll.isDemo ? "演示数据" : dataMode === "remote" ? "云端记录" : "本地记录"}</Text></View>
-            <Text className="byline">由 <Text className="creator">{poll.creator}</Text> 发起 · <Text className="mono">{poll.submittedCount}</Text> 人已填写</Text>
+            <View className="byline"><Text>由</Text><ProfileAvatar name={poll.creator} size={32} path={poll.creatorAvatar && memberAvatarPath(poll.id, poll.creatorAvatar.memberId, poll.creatorAvatar.revision)} /><Text><Text className="creator">{poll.creator}</Text> 发起 · <Text className="mono">{poll.submittedCount}</Text> 人已填写</Text></View>
             {!!poll.note && <Text className="note">备注：{poll.note}</Text>}
             <View className="code-row"><Text className="code-chip mono">编号 {poll.code}</Text><View className="copy-chip" aria-role="button" onClick={() => { void copy(poll.code) }}><Image className="tiny-icon" src={copyIcon} mode="aspectFit" />复制</View></View>
-            {previewPolicy.showMemberAnswers && poll.members.length > 0 && <ScrollView className="members-scroll" scrollX showScrollbar={false}><View className="members-list">{poll.members.map((member, i) => <View className="member-chip" key={member.id}><View className="member-avatar" style={{ background: avatarColors[i % avatarColors.length] }}>{member.name.slice(0, 1)}</View><Text>{member.name}</Text></View>)}</View></ScrollView>}
+            {previewPolicy.showMemberAnswers && poll.members.length > 0 && <ScrollView className="members-scroll" scrollX showScrollbar={false}><View className="members-list">{poll.members.map((member, i) => <View className="member-chip" key={member.id}><ProfileAvatar name={member.name} className="member-avatar" background={avatarColors[i % avatarColors.length]} path={memberAvatarPath(poll.id, member.id, member.avatarRevision)} /><Text>{member.name}</Text></View>)}</View></ScrollView>}
             {poll.createdByMe && <View className="wide-action edit-action" aria-role="button" onClick={openEdit}><Image className="icon" src={editIcon} mode="aspectFit" />编辑统计表 · 修改备注或新增日期</View>}
             <ScheduleButton className="wide-action share-action" {...shareProps}><Image className="icon" src={shareWhite} mode="aspectFit" />转发到微信群 · 邀请好友填写</ScheduleButton>
           </View>
@@ -327,7 +334,7 @@ export default function ResultsPage() {
                 >
                   <View className="popover-heading"><DateLabel date={popoverDate} /></View>
                   <Text className={"popover-summary status-" + popoverDate.status}>{popoverDate.badge}</Text>
-                  <DetailRows date={popoverDate} />
+                  <DetailRows date={popoverDate} pollId={poll.id} />
                 </View>}
               </View>
             </View>
@@ -337,7 +344,7 @@ export default function ResultsPage() {
         {mode === "summary" && <View className="details-section"><View className="details-heading"><Text className="section-title">每个日期的详情</Text><Text className="small-text mono">共 {details.length} 天</Text></View>
           <ScrollView className="filters-scroll" scrollX showScrollbar={false}><View className="filters">{filters.map(item => <View key={item.key} className={"filter " + (item.key === filter ? "filter-selected" : "")} aria-role="button" onClick={() => setFilter(item.key)}>{item.key !== "all" && <View className={"tiny-dot dot-" + item.key} />}{item.label}</View>)}</View></ScrollView>
           {!details.length && <View className="empty-details">暂无符合筛选条件的日期</View>}
-          {details.map(date => <View key={date.key} id={"detail-" + date.key} className={"sheet date-detail " + (date.key === selectedDate ? "detail-selected" : "")} aria-role="button" onClick={() => pickDate(date.key)}><View className="detail-heading"><DateLabel date={date} /><Text className={"detail-badge status-" + date.status}>{date.badge}</Text></View><DetailRows date={date} /></View>)}
+          {details.map(date => <View key={date.key} id={"detail-" + date.key} className={"sheet date-detail " + (date.key === selectedDate ? "detail-selected" : "")} aria-role="button" onClick={() => pickDate(date.key)}><View className="detail-heading"><DateLabel date={date} /><Text className={"detail-badge status-" + date.status}>{date.badge}</Text></View><DetailRows date={date} pollId={poll.id} /></View>)}
         </View>}
       </View>
       <View className={"bottom-action " + (mode === "vote" ? "bottom-vote" : "")}>{mode === "vote" && !!conflict && <View className="save-conflict" role="alert">{conflict}</View>}{mode === "summary" && <ScheduleButton className="secondary-button footer-share" {...shareProps}><Image className="icon" src={shareTeal} mode="aspectFit" />分享到微信群</ScheduleButton>}<ScheduleButton className="primary-button footer-primary" disabled={saving} onClick={primaryAction}><Image className="icon" src={actionIcon} mode="aspectFit" />{actionText}</ScheduleButton></View>

@@ -30,10 +30,7 @@
 .schedule-page.home .empty-state { text-align: center; color: var(--muted); padding: 48px 20px; }
 .schedule-page.home .profile-sheet { display: flex; flex-direction: column; gap: 30px; }
 .schedule-page.home .identity { display: flex; align-items: center; gap: 30px; }
-.schedule-page.home .avatar { width: 108px; height: 108px; border-radius: 50%; flex-shrink: 0; background: var(--surface-container); display: flex; align-items: center; justify-content: center; }
-.schedule-page.home .avatar-signed { background: #d8e5e2; }
-.schedule-page.home .avatar-icon { width: 54px; height: 54px; }
-.schedule-page.home .avatar-photo { width: 100%; height: 100%; border-radius: 50%; }
+.schedule-page.home .avatar { background: var(--surface-container); }
 .schedule-page.home .identity-text { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .schedule-page.home .identity-title { display: flex; align-items: center; gap: 8px; }
 .schedule-page.home .profile-name { font-size: 34px; line-height: 1.45; }

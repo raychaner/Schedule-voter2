@@ -4,7 +4,7 @@
 .poll-card .card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; }
 .poll-card .card-info { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 3px; }
 .poll-card .card-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 30px; font-weight: 600; line-height: 1.5; }
-.poll-card .card-meta { font-size: 26px; color: #3d4947; line-height: 1.5; word-break: break-all; }
+.poll-card .card-meta { display: flex; align-items: center; gap: 6px; font-size: 26px; color: #3d4947; line-height: 1.5; word-break: break-all; }
 .poll-card .mono { font-family: "JetBrains Mono", Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 23px; }
 .poll-card .code { color: #00685f; }
 .poll-card .badge { flex-shrink: 0; border-radius: 999px; padding: 4px 15px; display: flex; align-items: center; gap: 7px; font-size: 23px; font-weight: 500; white-space: nowrap; line-height: 1.4; }

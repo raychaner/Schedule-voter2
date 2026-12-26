@@ -112,26 +112,22 @@ test('Taro home loads demo records, validates join code and persists nickname', 
   assert.equal(find(h, 'profile-name').props.children, '测试昵称')
 })
 
-test('WeChat sign-in keeps profile fields optional, uses native nickname form and stores avatars by account', async () => {
+test('WeChat profile uploads both avatar sources and keeps native nickname submission optional', async () => {
   const services = require('../src/services/poll.ts')
   const original = { dataMode: services.dataMode, identity: { ...identity }, list: polls.list, taro: { ...taro } }
-  const localFiles = new Set()
+  const uploaded = []
   const profile = { id: 'wechat-fixture-a', nickname: '游客昵称', wechatLinked: true }
   let activeProfile = { id: 'guest-fixture', nickname: '游客昵称' }
-  let nextFile = 0
   const fs = {
-    accessSync(path) { if (!localFiles.has(path)) throw Error('missing file') },
-    saveFile({ success }) {
-      const path = 'wxfile://fixture-avatar-' + ++nextFile
-      localFiles.add(path); success({ savedFilePath: path })
-    },
-    unlink({ filePath, success }) { localFiles.delete(filePath); success?.() },
+    readFile({ filePath, success }) { success({ data: Buffer.from(filePath).toString('base64') }) },
   }
   try {
     services.dataMode = 'remote'
     taro.getEnv = () => 'WEAPP'
     taro.canIUse = () => true
     taro.login = async () => ({ code: 'fixture-wx-code' })
+    taro.compressImage = async ({ src }) => ({ tempFilePath: src })
+    taro.chooseMedia = async () => ({ tempFiles: [{ tempFilePath: 'wxfile://album-photo' }] })
     taro.getFileSystemManager = () => fs
     identity.getProfile = async () => activeProfile
     identity.linkWechat = async code => {
@@ -140,6 +136,11 @@ test('WeChat sign-in keeps profile fields optional, uses native nickname form an
       return { status: 'linked', profile }
     }
     identity.rename = async name => { activeProfile.nickname = name; return activeProfile }
+    identity.updateAvatar = async image => {
+      uploaded.push(image)
+      activeProfile.avatarRevision = image ? 'revision-' + uploaded.length : undefined
+      return { avatarRevision: activeProfile.avatarRevision ?? null }
+    }
     polls.list = async () => []
 
     const h = mount(Home)
@@ -151,12 +152,13 @@ test('WeChat sign-in keeps profile fields optional, uses native nickname form an
     assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
     assert.equal(find(h, 'profile-name').props.children, '游客昵称')
 
-    const picker = find(h, 'avatar-picker')
+    const picker = walk(h.render(), n => n.props.openType === 'chooseAvatar')
     assert.equal(picker.props.openType, 'chooseAvatar')
     picker.props.onChooseAvatar({ detail: { avatarUrl: 'wxfile://temp-one' } }); await tick()
-    assert.equal(find(h, 'avatar-photo').props.src, 'wxfile://fixture-avatar-1')
-    find(h, 'avatar-picker').props.onChooseAvatar({ detail: { avatarUrl: 'wxfile://temp-two' } }); await tick()
-    assert.deepEqual([...localFiles], ['wxfile://fixture-avatar-2'])
+    assert.equal(find(h, 'avatar').props.path, '/api/profile/avatar?v=revision-1')
+    click(h, 'avatar-upload'); await tick()
+    assert.deepEqual(uploaded.map(value => Buffer.from(value, 'base64').toString()), ['wxfile://temp-one', 'wxfile://album-photo'])
+    assert.equal(find(h, 'avatar').props.path, '/api/profile/avatar?v=revision-2')
 
     click(h, 'profile-row')
     assert.equal(find(h, 'nickname-input').props.type, 'nickname')
@@ -169,18 +171,20 @@ test('WeChat sign-in keeps profile fields optional, uses native nickname form an
 
     activeProfile = { id: 'wechat-fixture-b', nickname: '另一账号', wechatLinked: true }
     h.onShow(); await tick()
-    assert.equal(walk(h.render(), n => n.props.className === 'avatar-photo'), undefined)
+    assert.equal(find(h, 'avatar').props.path, '')
     activeProfile = profile
     h.onShow(); await tick()
-    assert.equal(find(h, 'avatar-photo').props.src, 'wxfile://fixture-avatar-2')
+    assert.equal(find(h, 'avatar').props.path, '/api/profile/avatar?v=revision-2')
     click(h, 'avatar-reset'); await tick()
-    assert.equal(localFiles.size, 0)
-    assert.equal(walk(h.render(), n => n.props.className === 'avatar-photo'), undefined)
+    assert.equal(uploaded.at(-1), null)
+    assert.equal(find(h, 'avatar').props.path, '')
   } finally {
     services.dataMode = original.dataMode
     Object.assign(identity, original.identity)
     polls.list = original.list
     delete taro.login
+    delete taro.compressImage
+    delete taro.chooseMedia
     delete taro.canIUse
     delete taro.getFileSystemManager
     Object.assign(taro, original.taro)
@@ -307,8 +311,8 @@ test('Taro fixture summaries are computed from real fixture answers and match th
   assert.deepEqual(getRecommendations(details).dates.map(date => date.key), ['2027-01-01', '2027-01-03'])
   assert.equal(details.find(date => date.key === '2027-01-04').busy, 3)
   assert.equal(details.find(date => date.key === '2026-12-31').tentative, 1)
-  assert.equal(details[0].rows.find(row => row.status === 'tentative').names, '苏菲')
-  assert.equal(details.find(date => date.key === '2027-01-02').rows.find(row => row.status === 'tentative').names, '周周')
+  assert.deepEqual(details[0].rows.find(row => row.status === 'tentative').people.map(person => person.name), ['苏菲'])
+  assert.deepEqual(details.find(date => date.key === '2027-01-02').rows.find(row => row.status === 'tentative').people.map(person => person.name), ['周周'])
   assert.ok(poll.members.every(member => !Object.hasOwn(member, 'notes')))
   assert.ok(poll.note.length > 0)
   const months = resultMonths(poll, details, 'summary', {})
@@ -461,7 +465,7 @@ test('date notes are optional, validated, and do not count as availability answe
   const answered = await saveCurrent(polls, current.id, { '2027-01-02': 'free' }, ownNotes(saved))
   assert.equal(answered.submittedCount, 1)
   assert.equal(summarizeDates(answered)[0].status, 'unanswered')
-  assert.match(summarizeDates(answered)[0].rows[0].names, /稍后确认/)
+  assert.equal(summarizeDates(answered)[0].rows[0].people[0].note, '稍后确认')
   assert.equal(answered.note, '活动备注')
 })
 

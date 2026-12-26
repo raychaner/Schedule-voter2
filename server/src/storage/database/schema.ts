@@ -11,6 +11,8 @@ export const pollProfiles = pgTable("poll_profiles", {
 	nickname: varchar("nickname", { length: 20 }).notNull(),
 	guestTokenHash: varchar("guest_token_hash", { length: 64 }).unique(),
 	wechatOpenid: varchar("wechat_openid", { length: 128 }).unique(),
+	avatarData: varchar("avatar_data", { length: 16384 }),
+	avatarRevision: varchar("avatar_revision", { length: 36 }),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 });

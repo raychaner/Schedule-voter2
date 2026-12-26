@@ -9,6 +9,12 @@ export interface ProfileIdentity {
   id: string
   nickname: string
   wechatLinked?: boolean
+  avatarRevision?: string
+}
+
+export interface MemberAvatar {
+  memberId: string
+  revision: string
 }
 
 export interface PollMember {
@@ -18,6 +24,7 @@ export interface PollMember {
   submitted: boolean
   answers: DateAnswers
   notes?: DateNotes
+  avatarRevision?: string
 }
 
 export interface PollPreview {
@@ -33,6 +40,7 @@ export interface PollListItem {
   code: string
   title: string
   creator: string
+  creatorAvatar?: MemberAvatar
   createdByMe: boolean
   submittedCount: number
   memberCount: number

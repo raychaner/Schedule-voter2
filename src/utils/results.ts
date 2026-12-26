@@ -28,7 +28,7 @@ export interface DateSummary {
   busy: number
   unanswered: number
   total: number
-  rows: { status: AggregateStatus; label: string; count: number; names: string }[]
+  rows: { status: AggregateStatus; label: string; count: number; people: { id: string; name: string; avatarRevision?: string; note?: string }[] }[]
 }
 
 export function nextAnswer(current?: AnswerStatus): AnswerStatus {
@@ -64,10 +64,7 @@ export function summarizeDates(poll: PollDetail, policy: SummaryPolicy = preview
     const badge = status === 'busy' ? `${busy}人不行` : status === 'tentative' ? `${tentative}人待定` : status === 'free' ? `全员有空 ${free}/${total}` : total ? `${unanswered}人未回答` : '暂无标注'
     const rows = (['free', 'tentative', 'busy', 'unanswered'] as const).filter(group => groups[group].length > 0).map(group => ({
       status: group, label: statusLabel[group], count: groups[group].length,
-      names: policy.showMemberAnswers ? groups[group].map(member => {
-        const note = member.notes?.[key]
-        return member.name + (note ? `（${note}）` : '')
-      }).join('、') : '',
+      people: policy.showMemberAnswers ? groups[group].map(({ id, name, avatarRevision, notes }) => ({ id, name, avatarRevision, note: notes?.[key] })) : [],
     }))
     return { key, label: formatDateChip(key, showYear), tag: poll.dateTags[key] ?? '', status, badge, free, tentative, busy, unanswered, total, rows }
   })

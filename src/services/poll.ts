@@ -17,6 +17,7 @@ export const identity = {
   rename: repository.rename,
   linkWechat: repository.linkWechat,
   logoutWechat: repository.logoutWechat,
+  updateAvatar: repository.updateAvatar,
 }
 
 export function isValidJoinCode(value: string): boolean {

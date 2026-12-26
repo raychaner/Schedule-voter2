@@ -92,10 +92,23 @@ async function request<T>(method: 'GET' | 'POST', url: string, data?: Record<str
   return body.data as T
 }
 
+export async function downloadAvatar(path: string): Promise<string> {
+  const header = { Authorization: `Bearer ${await getGuestToken()}` }
+  if (Taro.getEnv() === Taro.ENV_TYPE.WEB) {
+    const response = await Network.request<ArrayBuffer>({ url: path, header, responseType: 'arraybuffer' })
+    if (response.statusCode !== 200) throw new Error('无法加载头像')
+    return URL.createObjectURL(new Blob([response.data], { type: 'image/jpeg' }))
+  }
+  const result = await Network.downloadFile({ url: path, header, timeout: 15000 })
+  if (result.statusCode !== 200 || !result.tempFilePath) throw new Error('无法加载头像')
+  return result.tempFilePath
+}
+
 export function createRemoteRepository(): PollRepository & IdentityRepository {
   return {
     getProfile: () => request<LocalIdentity>('GET', '/api/profile'),
     rename: nickname => request<LocalIdentity>('POST', '/api/profile/rename', { nickname }),
+    updateAvatar: image => request<{ avatarRevision: string | null }>('POST', '/api/profile/avatar', { image }),
     async linkWechat(code, preference) {
       const result = await request<WechatLoginResult & { token?: string }>('POST', '/api/profile/wechat', { code, preference })
       if (result.status === 'conflict') return { status: 'conflict', conflictCount: result.conflictCount }

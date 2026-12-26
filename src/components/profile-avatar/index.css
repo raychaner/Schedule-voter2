@@ -1,0 +1,3 @@
+.profile-avatar { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; vertical-align: middle; overflow: hidden; border-radius: 50%; background: #d8e5e2; color: #234e49; font-size: 23px; }
+.profile-avatar-photo { width: 100%; height: 100%; }
+.profile-avatar-icon { width: 50%; height: 50%; }

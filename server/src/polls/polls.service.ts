@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../storage/database/supabase-client'
 import { exchangeWechatCode } from './wechat-login'
+import { prepareAvatar } from './poll-avatar'
 import {
   CreatePollInput,
   DateAnswers,
@@ -93,8 +94,46 @@ export class PollsService {
     if (guest) return guest
     const session = await this.run(client.from('poll_wechat_sessions').select('profile_id').eq('token_hash', hash).maybeSingle())
     if (!session) return null
-    const profile = await this.run(client.from('poll_profiles').select('id, nickname').eq('id', session.profile_id).maybeSingle())
-    return profile && { ...profile, wechatLinked: true }
+    const profile = await this.run(client.from('poll_profiles').select('id, nickname, avatar_revision').eq('id', session.profile_id).maybeSingle())
+    return profile && { id: profile.id, nickname: profile.nickname, wechatLinked: true, ...(profile.avatar_revision ? { avatarRevision: profile.avatar_revision } : {}) }
+  }
+
+  async updateAvatar(identity: ProfileIdentity, image: unknown): Promise<{ avatarRevision: string | null }> {
+    if (!identity.wechatLinked) throw new ForbiddenException('请先登录微信再设置头像')
+    const data = image === null ? null : await prepareAvatar(image)
+    const avatarRevision = data ? randomUUID() : null
+    const updated = await this.run(this.client().from('poll_profiles')
+      .update({ avatar_data: data, avatar_revision: avatarRevision, updated_at: new Date().toISOString() })
+      .eq('id', identity.id).select('id').maybeSingle())
+    if (!updated) throw new NotFoundException('账号不存在')
+    return { avatarRevision }
+  }
+
+  async getAvatar(profileId: string): Promise<Buffer> {
+    const row = await this.run(this.client().from('poll_profiles').select('avatar_data').eq('id', profileId).maybeSingle())
+    if (!row?.avatar_data) throw new NotFoundException('未设置头像')
+    return Buffer.from(row.avatar_data, 'base64')
+  }
+
+  async getMemberAvatar(pollId: string, memberId: string, viewerId: string): Promise<Buffer> {
+    if (!await this.fetchPollRowById(pollId) || !await this.findMembership(pollId, viewerId)) {
+      throw new NotFoundException('未找到成员头像')
+    }
+    const row = await this.run(this.client().from('poll_members').select('member_id')
+      .eq('poll_id', pollId).eq('id', memberId).maybeSingle())
+    if (!row) throw new NotFoundException('未找到成员头像')
+    return this.getAvatar(row.member_id)
+  }
+
+  private async fetchAvatarRevisions(profileIds: string[]): Promise<Map<string, string>> {
+    const ids = [...new Set(profileIds)]
+    const revisions = new Map<string, string>()
+    const client = this.client()
+    for (let i = 0; i < ids.length; i += 50) {
+      const batch = await this.run(client.from('poll_profiles').select('id, avatar_revision').in('id', ids.slice(i, i + 50)))
+      for (const row of batch ?? []) if (row.avatar_revision) revisions.set(row.id, row.avatar_revision)
+    }
+    return revisions
   }
 
   async linkWechat(identity: ProfileIdentity, guestToken: string, code: unknown, preference: unknown) {
@@ -190,11 +229,12 @@ export class PollsService {
     return (row as PollRow | null) ?? null
   }
 
-  private buildDetail(p: PollRow, memberRows: PollMemberRow[], identity: ProfileIdentity): PollDetail {
+  private buildDetail(p: PollRow, memberRows: PollMemberRow[], identity: ProfileIdentity, avatars?: ReadonlyMap<string, string>): PollDetail {
     const rows = [...memberRows].sort((a, b) => (a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at.localeCompare(b.created_at)))
     const myRow = rows.find(m => m.member_id === identity.id)
     const members: PollMember[] = rows.map(m => {
       const notes = (m.notes ?? {}) as DateNotes
+      const avatarRevision = avatars?.get(m.member_id)
       return {
         id: m.id,
         name: m.member_id === identity.id ? `${identity.nickname}(我)` : m.nickname,
@@ -202,17 +242,21 @@ export class PollsService {
         submitted: Object.keys(m.answers ?? {}).length > 0,
         answers: { ...(m.answers ?? {}) },
         ...(Object.keys(notes).length ? { notes: { ...notes } } : {}),
+        ...(avatarRevision ? { avatarRevision } : {}),
       }
     })
     const candidateDates = [...p.candidate_dates]
     const mine = members.find(m => m.isMe)
+    const owner = rows.find(m => m.member_id === p.owner_id)
+    const ownerAvatar = avatars?.get(p.owner_id)
     const detail: PollDetail = {
       id: p.id,
       code: p.code,
       title: p.title,
       note: p.note,
       isDemo: !!p.is_demo,
-      creator: p.owner_id === identity.id ? '我' : (rows.find(m => m.member_id === p.owner_id)?.nickname ?? ''),
+      creator: p.owner_id === identity.id ? '我' : (owner?.nickname ?? ''),
+      ...(owner && ownerAvatar ? { creatorAvatar: { memberId: owner.id, revision: ownerAvatar } } : {}),
       createdByMe: p.owner_id === identity.id,
       memberCount: members.length,
       submittedCount: members.filter(m => m.submitted).length,
@@ -258,8 +302,8 @@ export class PollsService {
     return detail
   }
 
-  private toListItem(p: PollRow, memberRows: PollMemberRow[], identity: ProfileIdentity): PollListItem {
-    const { members: _members, dateTags: _tags, answerVersion: _av, editVersion: _ev, ...item } = this.buildDetail(p, memberRows, identity)
+  private toListItem(p: PollRow, memberRows: PollMemberRow[], identity: ProfileIdentity, avatars?: ReadonlyMap<string, string>): PollListItem {
+    const { members: _members, dateTags: _tags, answerVersion: _av, editVersion: _ev, ...item } = this.buildDetail(p, memberRows, identity, avatars)
     return item
   }
 
@@ -283,7 +327,8 @@ export class PollsService {
       list.push(m)
       grouped.set(m.poll_id, list)
     }
-    return ordered.map(p => this.toListItem(p, grouped.get(p.id) ?? [], identity))
+    const avatars = await this.fetchAvatarRevisions(ordered.map(p => p.owner_id))
+    return ordered.map(p => this.toListItem(p, grouped.get(p.id) ?? [], identity, avatars))
   }
 
   private codeLookups = new Map<string, number[]>()
@@ -337,7 +382,8 @@ export class PollsService {
   async getDetail(id: string, identity: ProfileIdentity): Promise<PollDetail | null> {
     const p = await this.fetchPollRowById(id)
     if (!p || !await this.findMembership(id, identity.id)) return null
-    return this.buildDetail(p, await this.fetchMemberRowsByPollIds([p.id]), identity)
+    const rows = await this.fetchMemberRowsByPollIds([p.id])
+    return this.buildDetail(p, rows, identity, await this.fetchAvatarRevisions(rows.map(row => row.member_id)))
   }
 
   async create(input: CreatePollInput, identity: ProfileIdentity): Promise<PollListItem> {

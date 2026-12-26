@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Post, UseGuards } from '@nestjs/common'
+import { Body, Controller, Get, Header, Param, Post, StreamableFile, UseGuards } from '@nestjs/common'
 import { CurrentGuest, CurrentSessionToken, GuestSessionGuard } from './guest-session.guard'
 import { PollsService } from './polls.service'
 import { CreatePollInput, EditPollInput, ProfileIdentity } from './polls.types'
@@ -31,6 +31,19 @@ export class ProfileController {
   @UseGuards(GuestSessionGuard)
   getProfile(@CurrentGuest() guest: ProfileIdentity) {
     return { status: 'success', data: guest }
+  }
+
+  @Get('avatar')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(GuestSessionGuard)
+  async getAvatar(@CurrentGuest() guest: ProfileIdentity) {
+    return new StreamableFile(await this.service.getAvatar(guest.id), { type: 'image/jpeg' })
+  }
+
+  @Post('avatar')
+  @UseGuards(GuestSessionGuard)
+  async updateAvatar(@CurrentGuest() guest: ProfileIdentity, @Body() body: { image?: unknown }) {
+    return { status: 'success', data: await this.service.updateAvatar(guest, body?.image) }
   }
 
   @Post('rename')
@@ -69,6 +82,12 @@ export class PollsController {
   @Get(':id/summary')
   async findById(@Param('id') id: string, @CurrentGuest() guest: ProfileIdentity) {
     return { status: 'success', data: await this.service.findById(id, guest) }
+  }
+
+  @Get(':id/members/:memberId/avatar')
+  @Header('Cache-Control', 'private, no-store')
+  async getMemberAvatar(@Param('id') id: string, @Param('memberId') memberId: string, @CurrentGuest() guest: ProfileIdentity) {
+    return new StreamableFile(await this.service.getMemberAvatar(id, memberId, guest.id), { type: 'image/jpeg' })
   }
 
   @Get(':id')
