@@ -3,7 +3,8 @@ import { View, Text, Image, ScrollView } from "@tarojs/components"
 import Taro from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { CandidateCalendar } from "../../components/candidate-calendar"
-import { backToHome } from "../../services/platform/navigation"
+import { backToHome, disableNativeLeaveAlert } from "../../services/platform/navigation"
+import { LocalWriteUnavailableError } from "../../services/local/storage-adapter"
 import { polls } from "../../services/poll"
 import { applyMonthShortcut, buildCalendar, currentMonth, selectedDateChips, shiftMonth, shortcutState, toggleDate, type MonthShortcut } from "../../utils/calendar"
 import { validateCreatePoll } from "../../utils/create"
@@ -22,12 +23,6 @@ const topics = [
 ]
 const months = Array.from({ length: 12 }, (_, i) => i + 1)
 
-async function disableNativeAlert() {
-  if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP && typeof Taro.disableAlertBeforeUnload === "function") {
-    try { await new Promise<void>(resolve => Taro.disableAlertBeforeUnload({ complete: () => resolve() })) } catch { /* unsupported older runtime */ }
-  }
-}
-
 export default function CreatePage() {
   const [title, setTitle] = useState("")
   const [note, setNote] = useState("")
@@ -36,6 +31,7 @@ export default function CreatePage() {
   const [selectedDates, setSelectedDates] = useState<string[]>([])
   const [yearModalOpen, setYearModalOpen] = useState(false)
   const [leaveModalOpen, setLeaveModalOpen] = useState(false)
+  const [submitError, setSubmitError] = useState("")
   const [saving, setSaving] = useState(false)
   const [savedId, setSavedId] = useState("")
   const saveLock = useRef(false)
@@ -49,7 +45,7 @@ export default function CreatePage() {
     if (Taro.getEnv() !== Taro.ENV_TYPE.WEAPP) return
     if (dirty && typeof Taro.enableAlertBeforeUnload === "function") {
       try { void Promise.resolve(Taro.enableAlertBeforeUnload({ message: "当前主题或候选日期尚未保存，确定返回？" })).catch(() => {}) } catch { /* unsupported older runtime */ }
-    } else { void disableNativeAlert() }
+    } else { void disableNativeLeaveAlert() }
   }, [dirty])
   function changeMonth(delta: number) { setMonth(prev => shiftMonth(prev.year, prev.month, delta)) }
   function openYearPicker() { setYearPicker(year); setYearModalOpen(true) }
@@ -63,7 +59,7 @@ export default function CreatePage() {
     void Taro.showToast({ title: feedback, icon: "none" })
   }
   async function goHome() {
-    await disableNativeAlert()
+    await disableNativeLeaveAlert()
     try { await backToHome() }
     catch { void Taro.showToast({ title: "返回失败，请重试", icon: "none" }) }
   }
@@ -74,31 +70,34 @@ export default function CreatePage() {
   }
   async function submit() {
     if (saveLock.current) return
-    setLeaveModalOpen(false)
+    setLeaveModalOpen(false); setSubmitError("")
     if (!savedIdRef.current) {
       const input = { title: title.trim(), note: note.trim(), candidateDates: [...selectedDates] }
-      const error = validateCreatePoll(input)
-      if (error) { void Taro.showToast({ title: error, icon: "none" }); return }
+      const validationError = validateCreatePoll(input)
+      if (validationError) { void Taro.showToast({ title: validationError, icon: "none" }); return }
       saveLock.current = true; setSaving(true)
       try {
         const poll = await polls.create(input)
         savedIdRef.current = poll.id; setSavedId(poll.id)
-      } catch {
+      } catch (error) {
         saveLock.current = false; setSaving(false)
-        void Taro.showToast({ title: "生成失败，已保留填写内容，请重试", icon: "none" })
+        const message = error instanceof LocalWriteUnavailableError ? error.message : "生成失败，已保留填写内容，请重试"
+        setSubmitError(message)
+        void Taro.showToast({ title: "生成失败，已保留填写内容", icon: "none" })
         return
       }
     }
     saveLock.current = true; setSaving(true)
     try {
-      await disableNativeAlert()
-      await Taro.redirectTo({ url: "/pages/results/index?id=" + encodeURIComponent(savedIdRef.current) })
+      await disableNativeLeaveAlert()
+      await Taro.redirectTo({ url: "/pages/results/index?id=" + encodeURIComponent(savedIdRef.current) + "&mode=vote" })
     } catch {
       saveLock.current = false; setSaving(false)
+      setSubmitError("统计表已保存。请点「开始标注」重新打开。")
       void Taro.showToast({ title: "已生成，请重试打开统计表", icon: "none" })
     }
   }
-  return <View className="schedule-page create-page">
+  return <View className={"schedule-page create-page" + (submitError ? " create-submit-failed" : "")}>
     <ScheduleHeader title="新建统计表" onBack={requestBack} />
     <View className="create-main">
       <View className="intro"><Text className="intro-title serif">发起一次时间统计</Text><Text className="body-copy">填好主题并点选开放投票的候选日期，群友就能用绿、黄、红标出各自有空的日子。</Text></View>
@@ -121,7 +120,7 @@ export default function CreatePage() {
         <View className="selected-preview"><Text className="field-label">已选候选日期</Text>{!selectedChips.length ? <Text className="body-copy">请在上方日历点选至少 1 天作为候选日期</Text> : <View className="selected-list">{selectedChips.map(item => <View aria-role="button" key={item.key} className="selected-chip" onClick={() => { if (!locked) setSelectedDates(previous => previous.filter(date => date !== item.key)) }} aria-label={"移除 " + item.label}><Text>{item.label}</Text><Text className="remove-mark">×</Text></View>)}</View>}</View>
       </View>
     </View>
-    <View className="bottom-action"><ScheduleButton className="primary-button" onClick={() => { void submit() }} disabled={saving}><Image className="icon" src={check} mode="aspectFit" />{saving ? "正在生成…" : savedId ? "查看统计表" : "生成统计表"}</ScheduleButton></View>
+    <View className="bottom-action">{!!submitError && <View className="submit-error" role="alert">{submitError}</View>}<ScheduleButton className="primary-button" onClick={() => { void submit() }} disabled={saving}><Image className="icon" src={check} mode="aspectFit" />{saving ? "正在生成…" : savedId ? "开始标注" : "生成统计表"}</ScheduleButton></View>
     {yearModalOpen && <View className="modal-backdrop" onClick={() => setYearModalOpen(false)}><View className="modal-card" onClick={e => e.stopPropagation()}>
       <View className="modal-title-row"><Text className="field-title">选择年月</Text><View aria-role="button" className="modal-close" onClick={() => setYearModalOpen(false)} aria-label="关闭弹窗">×</View></View>
       <View className="year-navigation"><View aria-role="button" className="round-button year-arrow" onClick={() => setYearPicker(prev => Math.max(1, prev - 1))} aria-label="上一年"><Image className="icon icon-small" src={left} mode="aspectFit" /></View><Text className="field-title">{yearPicker}年</Text><View aria-role="button" className="round-button year-arrow" onClick={() => setYearPicker(prev => Math.min(9999, prev + 1))} aria-label="下一年"><Image className="icon icon-small" src={right} mode="aspectFit" /></View></View>

@@ -1,5 +1,5 @@
 import Taro from '@tarojs/taro'
-import { createDeviceStorage, STORAGE_KEY } from './storage-adapter'
+import { createDeviceStorage, LocalWriteUnavailableError, STORAGE_KEY } from './storage-adapter'
 
 export { STORAGE_KEY } from './storage-adapter'
 export type { LocalStorage } from './storage-adapter'
@@ -8,7 +8,7 @@ export type { LocalStorage } from './storage-adapter'
 // including the first seed, across the same origin.
 async function withWriteLock<T>(operation: () => T): Promise<T> {
   if (Taro.getEnv() !== Taro.ENV_TYPE.WEB || typeof document === 'undefined') return operation()
-  if (!navigator.locks) throw new Error('当前预览环境无法安全保存，请用支持 Web Locks 的浏览器打开')
+  if (!navigator.locks) throw new LocalWriteUnavailableError('当前预览无法安全保存。请在支持 Web Locks 的浏览器中直接打开 HTTPS 预览。')
   return navigator.locks.request(STORAGE_KEY, operation)
 }
 

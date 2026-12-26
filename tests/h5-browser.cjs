@@ -47,7 +47,8 @@ async function prepareCreate(page, title) {
 
 async function finishCreate(page) {
   await page.locator('.bottom-action .primary-button').click()
-  await vote(page).waitFor()
+  await page.locator('.bottom-vote:visible').waitFor()
+  assert.match(await page.locator('.header-title:visible').innerText(), /标注我的时间/)
   return new URLSearchParams(page.url().split('?')[1]).get('id')
 }
 
@@ -68,7 +69,6 @@ test('H5 stale and near-simultaneous saves preserve the winner, draft and other 
   await prepareCreate(a, '双标签虚构活动')
   const id = await finishCreate(a)
   await openPoll(b, id)
-  await enterVote(a)
   await enterVote(b)
   assert.equal(await a.evaluate(() => window.isSecureContext && !!navigator.locks), true)
   const dates = (await snapshot(a)).polls.find(poll => poll.id === id).candidateDates
@@ -87,7 +87,7 @@ test('H5 stale and near-simultaneous saves preserve the winner, draft and other 
   await vote(b).click()
   await conflict.waitFor()
   await a.reload({ waitUntil: 'domcontentloaded' })
-  await a.locator('.recommendation').waitFor()
+  await a.locator('.bottom-vote:visible').waitFor()
   assert.deepEqual(owner(await snapshot(a), id).answers, { [dates[0]]: 'free' })
   assert.deepEqual(owner(await snapshot(a), id).notes, { [dates[0]]: '第一标签页备注' })
   await b.locator('.back-button:visible').click()
@@ -98,7 +98,6 @@ test('H5 stale and near-simultaneous saves preserve the winner, draft and other 
   await b.locator('.recommendation').waitFor()
   assert.match(await b.locator('.date-detail').first().innerText(), /第一标签页备注/)
 
-  await enterVote(a)
   await enterVote(b)
   await cell(a, dates[0]).click()
   await cell(b, dates[0]).click()
@@ -126,6 +125,12 @@ test('H5 stale and near-simultaneous saves preserve the winner, draft and other 
   await cell(b, dates[1]).click()
   await vote(b).click()
   await b.getByText(/保存失败，标注已保留/).waitFor()
+  assert.deepEqual(await snapshot(b), data)
+  await prepareCreate(b, '无锁环境的虚构活动')
+  await b.locator('.bottom-action .primary-button').click()
+  const blocked = b.locator('.submit-error')
+  assert.match(await blocked.innerText(), /支持 Web Locks/)
+  assert.equal(await b.locator('.form-input input').first().inputValue(), '无锁环境的虚构活动')
   assert.deepEqual(await snapshot(b), data)
   t.diagnostic('same-context staggered overwrite blocked, simultaneous conflict, two simultaneous creations, and unsupported-lock write rejected')
 })
@@ -319,12 +324,33 @@ test('H5 sizing, navigation, cross-year copy and month tabs', async t => {
   await systemBack.locator('.poll-card:visible').first().waitFor()
 })
 
-test('H5 local flow joins, restores a saved note and appends a date while retaining the answer', async t => {
+test('H5 new form fits its card, then joins, restores a note and appends a date', async t => {
   const ctx = await openContext(t, { hasTouch: true, isMobile: true })
   const page = await ctx.newPage()
   await prepareCreate(page, '端到端虚构活动')
+  for (const width of [320, 390, 430]) {
+    await page.setViewportSize({ width, height: viewport.height })
+    const aligned = await page.locator('.form-card').evaluate(card => {
+      const bounds = card.getBoundingClientRect()
+      const style = getComputedStyle(card)
+      const left = bounds.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)
+      const right = bounds.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight)
+      const inputs = Array.from(card.querySelectorAll('.form-input'))
+      return inputs.length === 2 && inputs.every(input => {
+        const outer = input.getBoundingClientRect()
+        const style = getComputedStyle(input)
+        return Math.abs(outer.left - left) < 1 && Math.abs(outer.right - right) < 1 &&
+          parseFloat(style.borderLeftWidth) > 0 && parseFloat(style.borderRightWidth) > 0 &&
+          style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+      })
+    })
+    assert.equal(aligned, true, 'input boxes fit the card at ' + width)
+  }
+  await page.setViewportSize(viewport)
   const id = await finishCreate(page)
   const created = (await snapshot(page)).polls.find(poll => poll.id === id)
+  await page.locator('.back-button:visible').click()
+  await page.locator('.recommendation').waitFor()
   await page.locator('.back-button:visible').click()
   await page.locator('.join-button:visible').click()
   await page.locator('.code-input input').fill(created.code)
@@ -368,4 +394,44 @@ test('H5 local flow joins, restores a saved note and appends a date while retain
   assert.deepEqual(owner(data, id).answers, { [date]: 'free' })
   assert.deepEqual(owner(data, id).notes, { [date]: '端到端日期备注' })
   t.diagnostic('creates and joins by code, keeps one member, saves via return choices, reopens the note, changes activity metadata and adds a date')
+})
+
+test('H5 date popup moves with touch scrolling from inside and outside it', async t => {
+  const ctx = await openContext(t, { hasTouch: true, isMobile: true })
+  const page = await ctx.newPage()
+  await openPoll(page, demo)
+  const first = cell(page, '2027-01-01')
+  const second = cell(page, '2027-01-02')
+  await first.evaluate(element => element.scrollIntoView({ block: 'center' }))
+  await first.tap()
+  const popup = page.locator('.date-popover-card:visible')
+  assert.match(await popup.innerText(), /2027年1月1日/)
+  assert.equal(await page.locator('.date-popover-card').count(), 1)
+  await second.tap()
+  assert.match(await popup.innerText(), /2027年1月2日/)
+  await popup.tap()
+  assert.equal(await popup.isVisible(), true)
+
+  const session = await ctx.newCDPSession(page)
+  async function swipe(x, y) {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    for (let offset = 15; offset <= 90; offset += 15) {
+      await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - offset }] })
+      await page.waitForTimeout(30)
+    }
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+
+  const before = await popup.boundingBox()
+  const popupY = Math.min(viewport.height - 100, before.y + before.height / 2)
+  assert.ok(popupY > before.y && popupY < before.y + before.height)
+  await swipe(before.x + before.width / 2, popupY)
+  await page.waitForTimeout(300)
+  const insideMove = await popup.boundingBox()
+  assert.ok(insideMove.y < before.y - 30)
+  await swipe(8, 650)
+  await page.waitForTimeout(300)
+  assert.ok((await popup.boundingBox()).y < insideMove.y - 30)
+  await page.touchscreen.tap(8, 120)
+  await popup.waitFor({ state: 'hidden' })
 })

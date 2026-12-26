@@ -1,5 +1,7 @@
 export const STORAGE_KEY = 'schedule-voter2.local.v1'
 
+export class LocalWriteUnavailableError extends Error {}
+
 export interface LocalStorage {
   read(): unknown
   write(value: unknown): void

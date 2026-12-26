@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { View, Text, Image, ScrollView, type CommonEvent } from "@tarojs/components"
 import Taro, { useDidShow, useLoad } from "@tarojs/taro"
 import { ScheduleButton, ScheduleHeader, ScheduleInput, ScheduleTextarea } from "../../components/schedule-ui"
 import { CandidateCalendar } from "../../components/candidate-calendar"
-import { backToHome, navigationMetrics } from "../../services/platform/navigation"
+import { backToHome, disableNativeLeaveAlert, navigationMetrics } from "../../services/platform/navigation"
 import { listenForDateHold } from "../../services/platform/date-long-press"
 import { polls } from "../../services/poll"
 import { DATE_NOTE_LIMIT, PollConflictError, type DateAnswers, type DateNotes, type PollDetail } from "../../types/poll"
@@ -32,35 +32,18 @@ function DateLabel({ date }: { date: DateSummary }) {
   return <View className="date-label"><Text className="section-title">{date.label}</Text>{!!date.tag && <Text className="date-tag">{date.tag}</Text>}</View>
 }
 
-function datePopoverStyle(key: string, event: CommonEvent, metrics: ReturnType<typeof navigationMetrics>): CSSProperties {
-  let width = 375, height = 800, x = 187, y = 400, safeBottom = 0
+function openPopoverAbove(key: string, event: CommonEvent) {
   try {
-    const info = Taro.getWindowInfo()
-    width = info.windowWidth; height = info.windowHeight
-    safeBottom = Math.max(0, height - (info.safeArea?.bottom ?? height))
-    const detail = event.detail as { x?: number; y?: number }
-    const pointer = event as CommonEvent & { changedTouches?: { clientX: number; clientY: number }[]; touches?: { clientX: number; clientY: number }[] }
-    const touch = pointer.changedTouches?.[0] ?? pointer.touches?.[0]
-    x = touch?.clientX ?? detail?.x ?? width / 2
-    y = touch?.clientY ?? detail?.y ?? height / 2
-  } catch { /* fallback viewport */ }
-  // The TRAE desktop preview uses a transformed phone frame, making fixed
-  // descendants relative to #app instead of the entire browser viewport.
-  if (Taro.getEnv() !== Taro.ENV_TYPE.WEAPP && typeof document !== "undefined") {
-    const cell = document.getElementById("date-" + key)?.getBoundingClientRect()
-    const frame = window.innerWidth >= 769 ? document.getElementById("app")?.getBoundingClientRect() : undefined
-    width = frame?.width || window.innerWidth; height = frame?.height || window.innerHeight
-    if (cell) { x = cell.left + cell.width / 2 - (frame?.left ?? 0); y = cell.top + cell.height / 2 - (frame?.top ?? 0) }
+    const { windowHeight } = Taro.getWindowInfo()
+    const touch = event as CommonEvent & { changedTouches?: { clientY: number }[] }
+    const cell = Taro.getEnv() === Taro.ENV_TYPE.WEB && typeof document !== "undefined"
+      ? document.getElementById("date-" + key)?.getBoundingClientRect()
+      : undefined
+    const y = cell?.top ?? touch.changedTouches?.[0]?.clientY ?? (event.detail as { y?: number } | undefined)?.y
+    return typeof y === "number" && y > windowHeight * 0.58
+  } catch {
+    return false
   }
-  const cardWidth = Math.min(340, width - 24)
-  const cardLeft = Math.max(12, Math.min(x - cardWidth / 2, width - cardWidth - 12))
-  const topLimit = metrics.statusBarHeight + metrics.navHeight + 8
-  const bottomLimit = height - safeBottom - 72
-  const below = bottomLimit - y - 24, above = y - 24 - topLimit
-  const showBelow = below >= 200 || below >= above
-  const available = showBelow ? below : above
-  const px = (value: number) => Math.max(0, value) + "px"
-  return { left: px(cardLeft), width: px(cardWidth), ...(available < 160 ? { top: px(topLimit), maxHeight: px(bottomLimit - topLimit) } : showBelow ? { top: px(y + 24), maxHeight: px(below) } : { bottom: px(height - y + 24), maxHeight: px(above) }) }
 }
 
 export default function ResultsPage() {
@@ -78,7 +61,7 @@ export default function ResultsPage() {
   const [noteText, setNoteText] = useState("")
   const [selected, setSelected] = useState("")
   const [monthChoice, setMonthChoice] = useState("")
-  const [popover, setPopover] = useState<{ date: DateSummary; style: CSSProperties } | null>(null)
+  const [popover, setPopover] = useState<{ key: string; above: boolean } | null>(null)
   const [editOpen, setEditOpen] = useState(false)
   const [editTitle, setEditTitle] = useState("")
   const [editNote, setEditNote] = useState("")
@@ -94,6 +77,7 @@ export default function ResultsPage() {
   // Compute committed statistics only when the actual poll changes. Draft
   // clicks never rebuild the member aggregation or publish unsaved changes.
   const summaries = useMemo(() => poll ? summarizeDates(poll) : [], [poll])
+  const popoverDate = popover ? summaries.find(date => date.key === popover.key) : undefined
   const recommendation = useMemo(() => getRecommendations(summaries), [summaries])
   const months = useMemo(() => poll ? resultMonths(poll, summaries, mode, draft, draftNotes) : [], [poll, summaries, mode, draft, draftNotes])
   const selectedDate = poll?.candidateDates.includes(selected) ? selected : recommendation.dates[0]?.key ?? poll?.candidateDates[0] ?? ""
@@ -130,7 +114,12 @@ export default function ResultsPage() {
   function refreshSummary() {
     if (id && !loading && !loadError && mode === "summary" && !editOpen && !popover && !editLock.current) void reload(id, true)
   }
-  useLoad(options => { const key = options.id ?? ""; setId(key); void reload(key) })
+  useLoad(options => {
+    const key = options.id ?? ""
+    setId(key)
+    setMode(options.mode === "vote" ? "vote" : "summary")
+    void reload(key)
+  })
   useDidShow(refreshSummary)
   useEffect(() => () => { ++loadRequest.current }, [])
   useEffect(() => {
@@ -171,11 +160,9 @@ export default function ResultsPage() {
     if (mode === "vote") {
       setDraft(previous => ({ ...previous, [key]: nextAnswer(previous[key]) }))
     } else {
-      const date = summaries.find(item => item.key === key)
-      if (date) {
-        ++loadRequest.current
-        setPopover({ date, style: datePopoverStyle(key, event, metrics) })
-      }
+      event.stopPropagation()
+      ++loadRequest.current
+      if (popover?.key !== key) setPopover({ key, above: openPopoverAbove(key, event) })
     }
   }
   function openDateNote(key: string, fromLongPress = false) {
@@ -215,9 +202,7 @@ export default function ResultsPage() {
     setMode("vote"); setDraft(ownAnswers(poll)); setDraftNotes(ownNotes(poll)); setFilter("all"); setPopover(null); longPressKey.current = ""; scrollTarget.current = "top"
   }
   async function goHome() {
-    if (Taro.getEnv() === Taro.ENV_TYPE.WEAPP) {
-      try { await new Promise<void>(resolve => Taro.disableAlertBeforeUnload({ complete: () => resolve() })) } catch { /* unsupported */ }
-    }
+    await disableNativeLeaveAlert()
     try { await backToHome() } catch { toast("返回失败，请重试") }
   }
   function requestBack() {
@@ -285,7 +270,7 @@ export default function ResultsPage() {
   }
   const actionText = saving ? "正在保存…" : mode === "vote" ? "完成并返回统计" : "去标注我的时间"
   const actionIcon = mode === "vote" ? checkWhite : editWhite
-  return <View className={"schedule-page results-page" + (mode === "vote" && conflict ? " vote-conflict" : "")}>
+  return <View className={"schedule-page results-page" + (mode === "vote" && conflict ? " vote-conflict" : "")} onClick={popover ? () => setPopover(null) : undefined}>
     <ScheduleHeader title={mode === "vote" ? "标注我的时间" : "哪天有空统计表"} backLabel={mode === "vote" ? "返回统计" : "返回首页"} onBack={requestBack} />
     {loading || loadError || !poll ? <View className="state-page"><Text>{loading ? "正在加载…" : loadError ? "加载失败" : "未找到统计表"}</Text>{loadError && <ScheduleButton className="primary-button" onClick={() => { void reload(id) }}>重试</ScheduleButton>}{!loading && <ScheduleButton className="secondary-button" onClick={requestBack}>返回首页</ScheduleButton>}</View> : <>
       <View className="results-main">
@@ -311,10 +296,25 @@ export default function ResultsPage() {
           {months.length > 3 && <ScrollView className="months-scroll" scrollX showScrollbar={false}><View className="month-tabs">{months.map(month => <View key={month.key} className={"month-tab " + (month.key === activeMonth ? "month-active" : "")} aria-role="button" onClick={() => setMonthChoice(month.key)}>{month.title}</View>)}</View></ScrollView>}
           <View className="legend-bar">{(["free", "tentative", "busy"] as const).map((status, i) => <View className="legend-item" key={status}><View className={"dot dot-" + status} />{(mode === "vote" ? ["我有空", "我待定", "我不行"] : ["全员有空", "有人待定", "有人不行"])[i]}</View>)}</View>
           <View className="weekday-grid">{WEEKDAYS.map(day => <Text className="weekday" key={day}>{day}</Text>)}</View>
-          {visibleMonths.map(month => <View className="month-block" key={month.key}>
-            <View className="month-heading"><Text className="section-title">{month.title}</Text><Text className="small-text mono">{month.count} 天可选</Text></View>
-            <View className="date-grid">{month.cells.map(cell => cell.empty ? <View key={cell.key} className="cell-empty" /> : !cell.candidate ? <View key={cell.key} className="cell-disabled mono">{cell.day}</View> : <View key={cell.key} id={"date-" + cell.key} className={"date-cell status-" + cell.status + (selectedDate === cell.key ? " cell-selected" : "")} aria-role="button" aria-label={cell.label + " " + cell.subLabel + (cell.hasNote ? " 有备注" : "")} onTouchStart={() => { longPressKey.current = "" }} onClick={event => tapDate(cell.key, event)} onLongPress={webPointer ? undefined : () => openDateNote(cell.key, true)} hoverClass="pressed">{cell.hasNote && <Image className="cell-note-icon" src={editIcon} mode="aspectFit" />}<Text className="cell-number mono">{cell.day}</Text><View className="cell-sub"><View className={"tiny-dot dot-" + cell.status} /><Text className="mono">{cell.subLabel}</Text></View></View>)}</View>
-          </View>)}
+          {visibleMonths.map(month => {
+            const anchor = popoverDate && mode === "summary" ? month.cells.findIndex(cell => cell.key === popoverDate.key) : -1
+            const row = Math.floor(anchor / 7) + 1
+            return <View className="month-block" key={month.key}>
+              <View className="month-heading"><Text className="section-title">{month.title}</Text><Text className="small-text mono">{month.count} 天可选</Text></View>
+              <View className="date-grid">
+                {month.cells.map(cell => cell.empty ? <View key={cell.key} className="cell-empty" /> : !cell.candidate ? <View key={cell.key} className="cell-disabled mono">{cell.day}</View> : <View key={cell.key} id={"date-" + cell.key} className={"date-cell status-" + cell.status + (selectedDate === cell.key ? " cell-selected" : "")} aria-role="button" aria-label={cell.label + " " + cell.subLabel + (cell.hasNote ? " 有备注" : "")} onTouchStart={() => { longPressKey.current = "" }} onClick={event => tapDate(cell.key, event)} onLongPress={webPointer ? undefined : () => openDateNote(cell.key, true)} hoverClass="pressed">{cell.hasNote && <Image className="cell-note-icon" src={editIcon} mode="aspectFit" />}<Text className="cell-number mono">{cell.day}</Text><View className="cell-sub"><View className={"tiny-dot dot-" + cell.status} /><Text className="mono">{cell.subLabel}</Text></View></View>)}
+                {anchor >= 0 && popoverDate && <View
+                  className={"date-popover-card " + (popover?.above ? "date-popover-above" : "date-popover-below")}
+                  style={{ gridRow: row + " / span 1" }}
+                  onClick={event => event.stopPropagation()}
+                >
+                  <View className="popover-heading"><DateLabel date={popoverDate} /></View>
+                  <Text className={"popover-summary status-" + popoverDate.status}>{popoverDate.badge}</Text>
+                  <DetailRows date={popoverDate} />
+                </View>}
+              </View>
+            </View>
+          })}
           {mode === "vote" && <View className="note-chip-section"><Text className="field-label">已标注／备注日期 · 点击小笔编辑备注</Text>{!noteChips.length ? <Text className="small-text">标注日期后将在这里显示</Text> : <View className="note-chip-list">{noteChips.map(item => <View key={item.key} className={"note-chip status-" + item.status + (item.hasNote ? " note-chip-filled" : "")} aria-role="button" aria-label={item.label + " " + statusLabel[item.status] + (item.hasNote ? " 编辑备注" : " 添加备注")} onClick={() => openDateNote(item.key)}><View className={"tiny-dot dot-" + item.status} /><Text>{item.label}</Text><Image className="note-chip-pen" src={editIcon} mode="aspectFit" /></View>)}</View>}</View>}
         </View>
         {mode === "summary" && <View className="details-section"><View className="details-heading"><Text className="section-title">每个日期的详情</Text><Text className="small-text mono">共 {details.length} 天</Text></View>
@@ -325,7 +325,6 @@ export default function ResultsPage() {
       </View>
       <View className={"bottom-action " + (mode === "vote" ? "bottom-vote" : "")}>{mode === "vote" && !!conflict && <View className="save-conflict" role="alert">{conflict}</View>}{mode === "summary" && <View className="secondary-button footer-share" aria-role="button" onClick={() => { void sharePreview() }}><Image className="icon" src={shareTeal} mode="aspectFit" />分享到微信群</View>}<ScheduleButton className="primary-button footer-primary" disabled={saving} onClick={primaryAction}><Image className="icon" src={actionIcon} mode="aspectFit" />{actionText}</ScheduleButton></View>
     </>}
-    {mode === "summary" && popover && <View className="date-popover-layer"><View className="date-popover-backdrop" onClick={() => setPopover(null)} catchMove /><View className="date-popover-card" style={popover.style} onClick={e => e.stopPropagation()}><View className="popover-heading"><DateLabel date={popover.date} /></View><Text className={"popover-summary status-" + popover.date.status}>{popover.date.badge}</Text><DetailRows date={popover.date} /></View></View>}
     {mode === "vote" && !!noteKey && <View className="note-popover-layer"><View className="note-popover-backdrop" onClick={closeDateNote} catchMove /><View className="note-popover-card" onClick={e => e.stopPropagation()}><Text className="section-title">{formatDateChip(noteKey, showYear)} · 备注</Text><ScheduleTextarea className="date-note-input" value={noteText} maxlength={DATE_NOTE_LIMIT} placeholder="例如：晚上7点后有空" onInput={e => inputDateNote(e.detail.value)} cursorSpacing={16} showConfirmBar={false} />{!draft[noteKey] && <Text className="small-text">此日尚未标注，备注不会改变可用状态。</Text>}<View className="note-popover-footer"><Text>点击窗外暂存，完成标注时提交</Text><Text className="mono">{noteText.length}/{DATE_NOTE_LIMIT}</Text></View></View></View>}
     {leaveOpen && <View className="modal-backdrop" onClick={() => setLeaveOpen(false)}><View className="modal-card" onClick={e => e.stopPropagation()}><View className="leave-heading"><View className="warning-icon"><Image className="icon" src={warning} mode="aspectFit" /></View><View className="leave-text"><Text className="section-title">有未保存的日程标注</Text><Text className="body-copy">返回统计前，要保存本次标注吗？放弃将恢复上次保存的标注。</Text></View></View><ScheduleButton className="primary-button" disabled={saving} onClick={() => { void saveVote() }}>保存并返回</ScheduleButton><View className="leave-secondary"><View className="discard-button" aria-role="button" onClick={() => { void discardVote() }}>放弃并返回</View><View className="stay-button" aria-role="button" onClick={() => setLeaveOpen(false)}>继续标注</View></View></View></View>}
     {editOpen && <View className="modal-backdrop" onClick={() => { void closeEdit() }}><View className="modal-card edit-modal" onClick={e => e.stopPropagation()}><View className="modal-title-row"><Text className="section-title">编辑统计表</Text><View className="modal-close" aria-role="button" onClick={() => { void closeEdit() }}>×</View></View>

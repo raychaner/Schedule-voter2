@@ -25,6 +25,25 @@ export function navigationMetrics(): NavigationMetrics {
   }
 }
 
+export async function disableNativeLeaveAlert() {
+  if (Taro.getEnv() !== Taro.ENV_TYPE.WEAPP || typeof Taro.disableAlertBeforeUnload !== 'function') return
+  // Wait for either the native callback or Taro's Promise. Some preview
+  // bridges expose this optional API without ever settling the request.
+  await new Promise<void>(resolve => {
+    const timer = setTimeout(finish, 500)
+    function finish() {
+      clearTimeout(timer)
+      resolve()
+    }
+    try {
+      const completion: unknown = Taro.disableAlertBeforeUnload({ complete: finish })
+      if (completion != null) void Promise.resolve(completion).then(finish, finish)
+    } catch {
+      finish()
+    }
+  })
+}
+
 export async function backToHome() {
   const home = 'pages/home/index'
   // After a hash deep link or reLaunch, the H5 page stack and browser

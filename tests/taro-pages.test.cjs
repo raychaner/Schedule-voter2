@@ -139,11 +139,12 @@ test('Taro create validates required fields, retains draft on failure and retrie
   assert.equal((await polls.list()).length, base + 1)
   assert.match(notices.at(-1), /已生成/)
   const first = routes.at(-1)
+  assert.equal(new URLSearchParams(first.split('?')[1]).get('mode'), 'vote')
   failRedirect = false
   click(h, 'primary-button'); await tick()
   assert.equal(routes.at(-1), first)
   assert.equal((await polls.list()).length, base + 1)
-  const poll = await polls.getDetail(decodeURIComponent(first.split('id=')[1]))
+  const poll = await polls.getDetail(new URLSearchParams(first.split('?')[1]).get('id'))
   assert.deepEqual(poll.candidateDates, ['2026-12-31', '2027-01-01'])
   assert.equal(poll.note, '测试备注')
 })
@@ -155,9 +156,17 @@ test('Taro results preserves independent drafts, long press cannot rotate status
   assert.ok(find(h, 'recommendation'))
   const date = key => walk(h.render(), node => node.props.id === 'date-' + key)
   // Summary opens date detail without changing the stored answer.
-  date('2026-12-31').props.onClick({ detail: { x: 200, y: 350 } })
-  assert.ok(find(h, 'date-popover-card'))
-  click(h, 'date-popover-backdrop')
+  let stopped = 0
+  const calendarClick = { detail: { x: 200, y: 350 }, stopPropagation() { stopped++ } }
+  date('2026-12-31').props.onClick(calendarClick)
+  assert.match(find(h, 'date-popover-card').props.style.gridRow, /^\d+ \/ span 1$/)
+  date('2027-01-01').props.onClick(calendarClick)
+  const popup = find(h, 'date-popover-card')
+  assert.equal(popup.props.children[0].props.children.props.date.key, '2027-01-01')
+  popup.props.onClick(calendarClick)
+  assert.equal(stopped, 3)
+  h.render().props.onClick()
+  assert.equal(walk(h.render(), node => node.props.className?.includes('date-popover-card')), undefined)
   click(h, 'vote-main')
   const first = date('2026-12-31')
   first.props.onTouchStart(); first.props.onClick({})
@@ -394,7 +403,7 @@ test('Taro full local flow creates, joins as a simulated second identity, votes,
   const calendar = walk(create.render(), n => n.type?.name === 'CandidateCalendar')
   calendar.props.onToggle('2026-12-31'); calendar.props.onToggle('2027-01-01')
   click(create, 'primary-button'); await tick()
-  const id = decodeURIComponent(routes.at(-1).split('id=')[1])
+  const id = new URLSearchParams(routes.at(-1).split('?')[1]).get('id')
   const created = await polls.getDetail(id)
   assert.equal(created.title, '全流程跨年活动')
   const ownerResults = mount(Results); ownerResults.onLoad({ id }); await tick()
@@ -547,4 +556,36 @@ test('shared back navigation pops to an existing home and relaunches a direct ro
     await backToHome()
     assert.equal(routes.at(-1), '/pages/home/index')
   } finally { taro.getCurrentPages = getCurrentPages; taro.getEnv = getEnv }
+})
+
+test('WeChat creation opens a persisted poll when the leave alert bridge settles without calling complete', async () => {
+  const getEnv = taro.getEnv
+  const disableAlertBeforeUnload = taro.disableAlertBeforeUnload
+  taro.getEnv = () => 'WEAPP'
+  const before = (await polls.list()).length
+  try {
+    const missingCallback = () => new Promise(() => {})
+    for (const disable of [
+      async () => {},
+      async () => { throw new Error('alert bridge unsupported') },
+      missingCallback,
+    ]) {
+      taro.disableAlertBeforeUnload = disable
+      const h = mount(Create)
+      input(h, 'form-input', '项目复盘同步会')
+      const calendar = walk(h.render(), n => n.type?.name === 'CandidateCalendar')
+      calendar.props.onToggle('2026-07-01')
+      const routeCount = routes.length
+      click(h, 'primary-button'); await tick()
+      if (disable === missingCallback) await new Promise(resolve => setTimeout(resolve, 550))
+      assert.equal(routes.length, routeCount + 1)
+      assert.match(routes.at(-1), /pages\/results\/index\?id=/)
+      const id = new URLSearchParams(routes.at(-1).split('?')[1]).get('id')
+      assert.equal((await polls.getDetail(id)).title, '项目复盘同步会')
+    }
+    assert.equal((await polls.list()).length, before + 3)
+  } finally {
+    taro.getEnv = getEnv
+    taro.disableAlertBeforeUnload = disableAlertBeforeUnload
+  }
 })

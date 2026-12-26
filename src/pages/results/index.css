@@ -97,9 +97,11 @@
 .schedule-page.results-page .row-badge { flex-shrink: 0; display: flex; align-items: center; gap: 6px; border-radius: 999px; font-size: 23px; padding: 3px 12px; line-height: 1.5; }
 .schedule-page.results-page .names { flex: 1; min-width: 0; font-size: 27px; line-height: 1.5; color: var(--muted); word-break: break-word; }
 .schedule-page.results-page .empty-details { padding: 35px 10px; text-align: center; color: var(--muted); }
-.schedule-page.results-page .date-popover-layer { position: fixed; inset: 0; z-index: 40; }
-.schedule-page.results-page .date-popover-backdrop { position: absolute; inset: 0; background: transparent; }
-.schedule-page.results-page .date-popover-card { position: absolute; box-sizing: border-box; overflow-y: auto; border: 1px solid var(--outline); border-radius: 25px; padding: 20px 24px; background: white; box-shadow: 0 8px 32px rgba(23,49,45,.22); }
+/* The popup is positioned against its calendar row in the page scroll container. */
+.schedule-page.results-page .date-grid { position: relative; }
+.schedule-page.results-page .date-popover-card { position: absolute; z-index: 15; grid-column: 1 / -1; left: 0; right: 0; width: 100%; max-width: 650px; margin: 0 auto; box-sizing: border-box; border: 1px solid var(--outline); border-radius: 25px; padding: 20px 24px; background: white; box-shadow: 0 8px 32px rgba(23,49,45,.22); }
+.schedule-page.results-page .date-popover-above { bottom: calc(100% + 8px); }
+.schedule-page.results-page .date-popover-below { top: calc(100% + 8px); }
 .schedule-page.results-page .popover-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .schedule-page.results-page .popover-summary { display: inline-block; border-radius: 999px; padding: 3px 13px; margin: 4px 0 12px; font-size: 23px; }
 .schedule-page.results-page .date-popover-card .names { font-size: 25px; }
