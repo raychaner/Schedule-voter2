@@ -42,6 +42,7 @@ export default function HomePage() {
   const [changingSession, setChangingSession] = useState(false)
   const sessionLock = useRef(false)
   const [acceptedTerms, setAcceptedTerms] = useState(false)
+  const [agreementOpen, setAgreementOpen] = useState(false)
   const [loginError, setLoginError] = useState("")
   const [policy, setPolicy] = useState<PolicyKey | null>(null)
   const [setupOpen, setSetupOpen] = useState(false)
@@ -109,26 +110,24 @@ export default function HomePage() {
     }
     setPolicy("privacy")
   }
-  async function startLogin() {
+  function startLogin() {
     if (sessionLock.current) return
     if (!acceptedTerms) {
-      setLoginError("请先阅读并同意《用户协议》和《隐私政策》")
-      sessionLock.current = true
-      try {
-        await Taro.showModal({
-          title: "请先勾选协议",
-          content: "请阅读《用户协议》和《隐私政策》，勾选登录按钮下方的同意框后，再点登录。",
-          showCancel: false,
-          confirmText: "知道了",
-        })
-      } catch { /* The inline message remains available if the dialog cannot open. */ }
-      finally { sessionLock.current = false }
+      setLoginError(""); setAgreementOpen(true)
       return
     }
+    continueLogin()
+  }
+  function acceptLoginAgreement() {
+    if (!agreementOpen || sessionLock.current) return
+    setAcceptedTerms(true); setAgreementOpen(false)
+    continueLogin()
+  }
+  function continueLogin() {
     void (canLogin ? loginWechat() : previewLogin())
   }
   async function loginWechat() {
-    if (!acceptedTerms || !canLogin || !identity.linkWechat || sessionLock.current || renameLock.current) return
+    if (!canLogin || !identity.linkWechat || sessionLock.current || renameLock.current) return
     const link = identity.linkWechat
     sessionLock.current = true; setChangingSession(true); setLoginError("")
     try {
@@ -191,6 +190,7 @@ export default function HomePage() {
     finally { renameLock.current = false; setRenaming(false) }
   }
   function closeNickname() { if (!renameLock.current) setNicknameOpen(false) }
+  const agreementLinks = <><Text className="policy-link terms-link" aria-role="button" onClick={() => setPolicy("terms")}>《用户协议》</Text><Text>和</Text><Text className="policy-link privacy-link" aria-role="button" onClick={() => { void showPrivacyPolicy() }}>《隐私政策》</Text></>
   const nicknameFields = <>
     <View className="modal-heading"><Text>修改标注显示昵称</Text><View className="modal-close" onClick={closeNickname}>×</View></View>
     <View className="join-field">
@@ -223,7 +223,7 @@ export default function HomePage() {
           <ScheduleButton className="primary-button" disabled={changingSession} onClick={startLogin}><Image className="icon" src={chat} mode="aspectFit" />{changingSession ? "登录中…" : canLogin ? "微信一键登录" : "预览登录界面"}</ScheduleButton>
           <View className="login-consent">
             <CheckboxGroup className="login-agreement" onChange={event => { setAcceptedTerms(event.detail.value.includes("accepted")); setLoginError("") }}><Checkbox value="accepted" checked={acceptedTerms} disabled={changingSession} aria-label="我已阅读并同意用户协议和隐私政策" /></CheckboxGroup>
-            <View className="login-consent-copy"><Text>我已阅读并同意</Text><Text className="policy-link terms-link" aria-role="button" onClick={() => setPolicy("terms")}>《用户协议》</Text><Text>和</Text><Text className="policy-link privacy-link" aria-role="button" onClick={() => { void showPrivacyPolicy() }}>《隐私政策》</Text></View>
+            <View className="login-consent-copy"><Text>我已阅读并同意</Text>{agreementLinks}</View>
           </View>
           {loginError && <View className="login-error" role="alert">{loginError}</View>}
           <Text className="login-hint">{canLogin ? "登录可关联此设备的游客记录。头像和昵称可跳过。" : "游客记录保存在本机，不登录也可发起、加入与标注"}</Text>
@@ -257,7 +257,12 @@ export default function HomePage() {
       {canFillWechatNickname ? <Form onSubmit={event => { void saveNickname(event.detail.value?.nickname) }}>{nicknameFields}</Form> : nicknameFields}
     </View></View>}
     {setupOpen && wechatSignedIn && <ProfileSetup wechatNickname={canFillWechatNickname} wechatAvatar={canChooseAvatar} onClose={() => { setSetupOpen(false); void reloadPolls() }} />}
-    {policy && <View className="modal-backdrop" onClick={() => setPolicy(null)}><View className="join-modal policy-modal" onClick={event => event.stopPropagation()}>
+    {agreementOpen && <View className="modal-backdrop" onClick={() => setAgreementOpen(false)}><View className="join-modal agreement-modal" onClick={event => event.stopPropagation()}>
+      <View className="modal-heading"><Text>登录前请确认协议</Text></View>
+      <View className="agreement-links">{agreementLinks}</View>
+      <View className="modal-actions"><ScheduleButton className="cancel-button agreement-cancel" onClick={() => setAgreementOpen(false)}>暂不登录</ScheduleButton><ScheduleButton className="confirm-button agreement-confirm" onClick={acceptLoginAgreement}>同意并登录</ScheduleButton></View>
+    </View></View>}
+    {policy && <View className="modal-backdrop policy-backdrop" onClick={() => setPolicy(null)}><View className="join-modal policy-modal" onClick={event => event.stopPropagation()}>
       <View className="modal-heading"><Text>{policies[policy].title}</Text><View className="modal-close" aria-role="button" aria-label="关闭" onClick={() => setPolicy(null)}>×</View></View>
       <ScrollView className="policy-scroll" scrollY>{policies[policy].sections.map(([title, content]) => <View key={title} className="policy-section"><Text className="field-label">{title}</Text><Text className="policy-paragraph">{content}</Text></View>)}</ScrollView>
       <View className="modal-actions"><ScheduleButton className="confirm-button" onClick={() => setPolicy(null)}>关闭</ScheduleButton></View>
