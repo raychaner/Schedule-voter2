@@ -39,7 +39,7 @@ const taro = {
 const originalLoad = Module._load
 Module._load = function (id, ...args) {
   if (id === 'react') return reactHooks
-  if (id === '@tarojs/components') return { View: 'View', Text: 'Text', Image: 'Image', Button: 'Button', Input: 'Input', ScrollView: 'ScrollView', Textarea: 'Textarea' }
+  if (id === '@tarojs/components') return { View: 'View', Text: 'Text', Image: 'Image', Button: 'Button', Input: 'Input', Form: 'Form', ScrollView: 'ScrollView', Textarea: 'Textarea' }
   if (id === '@tarojs/taro') return { __esModule: true, default: taro, useDidShow(fn) { active.onShow = fn }, useLoad(fn) { active.onLoad = fn }, useShareAppMessage(fn) { active.onShare = fn } }
   if (id === 'react/jsx-runtime') {
     const element = (type, props, key) => ({ type, props, key })
@@ -110,6 +110,81 @@ test('Taro home loads demo records, validates join code and persists nickname', 
   click(h, 'confirm-button'); await tick()
   assert.equal((await identity.getProfile()).nickname, '测试昵称')
   assert.equal(find(h, 'profile-name').props.children, '测试昵称')
+})
+
+test('WeChat sign-in keeps profile fields optional, uses native nickname form and stores avatars by account', async () => {
+  const services = require('../src/services/poll.ts')
+  const original = { dataMode: services.dataMode, identity: { ...identity }, list: polls.list, taro: { ...taro } }
+  const localFiles = new Set()
+  const profile = { id: 'wechat-fixture-a', nickname: '游客昵称', wechatLinked: true }
+  let activeProfile = { id: 'guest-fixture', nickname: '游客昵称' }
+  let nextFile = 0
+  const fs = {
+    accessSync(path) { if (!localFiles.has(path)) throw Error('missing file') },
+    saveFile({ success }) {
+      const path = 'wxfile://fixture-avatar-' + ++nextFile
+      localFiles.add(path); success({ savedFilePath: path })
+    },
+    unlink({ filePath, success }) { localFiles.delete(filePath); success?.() },
+  }
+  try {
+    services.dataMode = 'remote'
+    taro.getEnv = () => 'WEAPP'
+    taro.canIUse = () => true
+    taro.login = async () => ({ code: 'fixture-wx-code' })
+    taro.getFileSystemManager = () => fs
+    identity.getProfile = async () => activeProfile
+    identity.linkWechat = async code => {
+      assert.equal(code, 'fixture-wx-code')
+      activeProfile = profile
+      return { status: 'linked', profile }
+    }
+    identity.rename = async name => { activeProfile.nickname = name; return activeProfile }
+    polls.list = async () => []
+
+    const h = mount(Home)
+    h.onShow(); await tick()
+    const tab = walk(h.render(), n => n.props.className?.startsWith('tab ') && n.props.children?.some?.(x => x.props?.children === '我的'))
+    tab.props.onClick()
+    assert.equal(walk(h.render(), n => n.props.openType === 'chooseAvatar'), undefined)
+    click(h, 'primary-button'); await tick()
+    assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
+    assert.equal(find(h, 'profile-name').props.children, '游客昵称')
+
+    const picker = find(h, 'avatar-picker')
+    assert.equal(picker.props.openType, 'chooseAvatar')
+    picker.props.onChooseAvatar({ detail: { avatarUrl: 'wxfile://temp-one' } }); await tick()
+    assert.equal(find(h, 'avatar-photo').props.src, 'wxfile://fixture-avatar-1')
+    find(h, 'avatar-picker').props.onChooseAvatar({ detail: { avatarUrl: 'wxfile://temp-two' } }); await tick()
+    assert.deepEqual([...localFiles], ['wxfile://fixture-avatar-2'])
+
+    click(h, 'profile-row')
+    assert.equal(find(h, 'nickname-input').props.type, 'nickname')
+    input(h, 'nickname-input', '尚未确认的旧值')
+    assert.equal(find(h, 'confirm-button').props.formType, 'submit')
+    walk(h.tree, n => n.type === 'Form').props.onSubmit({ detail: { value: { nickname: '' } } })
+    assert.equal(activeProfile.nickname, '游客昵称')
+    walk(h.render(), n => n.type === 'Form').props.onSubmit({ detail: { value: { nickname: ' 微信昵称 ' } } }); await tick()
+    assert.equal(activeProfile.nickname, '微信昵称')
+
+    activeProfile = { id: 'wechat-fixture-b', nickname: '另一账号', wechatLinked: true }
+    h.onShow(); await tick()
+    assert.equal(walk(h.render(), n => n.props.className === 'avatar-photo'), undefined)
+    activeProfile = profile
+    h.onShow(); await tick()
+    assert.equal(find(h, 'avatar-photo').props.src, 'wxfile://fixture-avatar-2')
+    click(h, 'avatar-reset'); await tick()
+    assert.equal(localFiles.size, 0)
+    assert.equal(walk(h.render(), n => n.props.className === 'avatar-photo'), undefined)
+  } finally {
+    services.dataMode = original.dataMode
+    Object.assign(identity, original.identity)
+    polls.list = original.list
+    delete taro.login
+    delete taro.canIUse
+    delete taro.getFileSystemManager
+    Object.assign(taro, original.taro)
+  }
 })
 
 test('Taro create validates required fields, retains draft on failure and retries redirect without duplicate', async () => {

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react"
-import { View, Text, Image } from "@tarojs/components"
+import { View, Text, Image, Form } from "@tarojs/components"
 import Taro, { useDidShow } from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { PollCard } from "../../components/poll-card"
 import { polls, identity, isValidJoinCode, dataMode } from "../../services/poll"
+import { readWechatAvatar, saveWechatAvatar, clearWechatAvatar } from "../../services/platform/wechat-avatar"
 import { profileCounts } from "../../utils/home"
 import type { PollListItem } from "../../types/poll"
 import add from "../../assets/icons/add-white.svg"
@@ -31,9 +32,16 @@ export default function HomePage() {
   const joinLock = useRef(false)
   const [demoSignedIn, setDemoSignedIn] = useState(false)
   const [wechatSignedIn, setWechatSignedIn] = useState(false)
+  const [profileId, setProfileId] = useState("")
+  const [avatar, setAvatar] = useState<{ profileId: string; path: string } | null>(null)
+  const [savingAvatar, setSavingAvatar] = useState(false)
+  const avatarLock = useRef(false)
   const [changingSession, setChangingSession] = useState(false)
   const sessionLock = useRef(false)
   const canLogin = dataMode === "remote" && Taro.getEnv() === Taro.ENV_TYPE.WEAPP
+  const canChooseAvatar = canLogin && wechatSignedIn && !!profileId && Taro.canIUse("button.open-type.chooseAvatar")
+  const canFillWechatNickname = canLogin && wechatSignedIn && Taro.canIUse("input.type.nickname")
+  const avatarPath = wechatSignedIn && avatar?.profileId === profileId ? avatar.path : ""
   const signedIn = wechatSignedIn || demoSignedIn
   const [nicknameOpen, setNicknameOpen] = useState(false)
   const [nicknameDraft, setNicknameDraft] = useState("")
@@ -52,11 +60,16 @@ export default function HomePage() {
       const all = await polls.list()
       if (request !== listRequest.current) return
       setItems(all)
-      setWechatSignedIn(profile.wechatLinked === true)
+      showProfileSession(profile.id, profile.wechatLinked === true)
       if (!renameLock.current) setNickname(profile.nickname)
     } catch {
       if (request === listRequest.current) { setItems([]); setLoadError(true) }
     } finally { if (request === listRequest.current) setLoading(false) }
+  }
+  function showProfileSession(id: string, linked: boolean) {
+    setProfileId(id)
+    setWechatSignedIn(linked)
+    setAvatar(canLogin && linked ? { profileId: id, path: readWechatAvatar(id) } : null)
   }
   useDidShow(() => { void reloadPolls() })
   async function openPoll(id: string) {
@@ -98,29 +111,47 @@ export default function HomePage() {
         result = await link((await Taro.login()).code, choice.tapIndex === 0 ? "wechat" : "guest")
       }
       if (result.status !== "linked") throw new Error("微信登录未完成，请重试")
-      setWechatSignedIn(true); setNickname(result.profile.nickname)
+      showProfileSession(result.profile.id, true); setNickname(result.profile.nickname)
       await reloadPolls()
     } catch (error) {
       void Taro.showToast({ title: error instanceof Error ? error.message : "微信登录失败，请重试", icon: "none" })
     } finally { sessionLock.current = false; setChangingSession(false) }
   }
   async function logoutWechat() {
-    if (!identity.logoutWechat || sessionLock.current || renameLock.current) return
+    if (!identity.logoutWechat || sessionLock.current || renameLock.current || avatarLock.current) return
     sessionLock.current = true; setChangingSession(true)
     try {
       await identity.logoutWechat()
-      setWechatSignedIn(false); setNickname("临时访客"); setItems([])
+      showProfileSession("", false); setNickname("临时访客"); setItems([])
       await reloadPolls()
     } catch { void Taro.showToast({ title: "退出失败，请重试", icon: "none" }) }
     finally { sessionLock.current = false; setChangingSession(false) }
+  }
+  async function updateAvatar(tempFilePath: unknown) {
+    if (!canChooseAvatar || sessionLock.current || avatarLock.current || typeof tempFilePath !== "string" || !tempFilePath) return
+    avatarLock.current = true; setSavingAvatar(true)
+    try {
+      const path = await saveWechatAvatar(profileId, tempFilePath)
+      setAvatar({ profileId, path })
+    } catch { void Taro.showToast({ title: "头像保存失败，请重试", icon: "none" }) }
+    finally { avatarLock.current = false; setSavingAvatar(false) }
+  }
+  async function resetAvatar() {
+    if (!avatarPath || sessionLock.current || avatarLock.current) return
+    avatarLock.current = true; setSavingAvatar(true)
+    try {
+      await clearWechatAvatar(profileId)
+      setAvatar(null)
+    } catch { void Taro.showToast({ title: "移除头像失败，请重试", icon: "none" }) }
+    finally { avatarLock.current = false; setSavingAvatar(false) }
   }
   function editNickname() {
     if (sessionLock.current) return
     setNicknameDraft(nickname); setNicknameError(""); setNicknameOpen(true)
   }
-  async function saveNickname() {
-    if (renameLock.current) return
-    const name = nicknameDraft.trim()
+  async function saveNickname(value: unknown) {
+    if (renameLock.current || sessionLock.current) return
+    const name = typeof value === "string" ? value.trim() : ""
     if (!name || name.length > 20) { setNicknameError("昵称须为 1–20 个字符"); return }
     renameLock.current = true; setRenaming(true)
     try {
@@ -132,6 +163,14 @@ export default function HomePage() {
     finally { renameLock.current = false; setRenaming(false) }
   }
   function closeNickname() { if (!renameLock.current) setNicknameOpen(false) }
+  const nicknameFields = <>
+    <View className="modal-heading"><Text>修改标注显示昵称</Text><View className="modal-close" onClick={closeNickname}>×</View></View>
+    <View className="join-field">
+      <ScheduleInput className="code-input nickname-input" name="nickname" type={canFillWechatNickname ? "nickname" : "text"} maxlength={20} value={nicknameDraft} placeholder="请输入 1–20 个字符的昵称" onInput={e => { setNicknameDraft(e.detail.value); setNicknameError("") }} confirmType="done" onConfirm={canFillWechatNickname ? undefined : () => { void saveNickname(nicknameDraft) }} disabled={renaming} />
+      {nicknameError ? <Text className="join-error">{nicknameError}</Text> : dataMode === "remote" && <Text className="small-text">{canFillWechatNickname ? "可选用微信昵称或手动填写，保存后同一统计表成员可见。" : "昵称和逐日标注将展示给同一统计表的其他参与者"}</Text>}
+    </View>
+    <View className="modal-actions"><ScheduleButton className="cancel-button" disabled={renaming} onClick={closeNickname}>取消</ScheduleButton><ScheduleButton className="confirm-button" disabled={renaming} formType={canFillWechatNickname ? "submit" : undefined} onClick={canFillWechatNickname ? undefined : () => { void saveNickname(nicknameDraft) }}>保存</ScheduleButton></View>
+  </>
   return <View className="schedule-page home">
     <ScheduleHeader title="哪天有空统计表" />
     {tab === "polls" ? <View className="main">
@@ -149,7 +188,7 @@ export default function HomePage() {
       </View>
     </View> : <View className="main">
       <View className="sheet profile-sheet">
-        <View className="identity"><View className={"avatar " + (signedIn ? "avatar-signed" : "")}><Image className="avatar-icon" src={signedIn ? personTeal : personMuted} mode="aspectFit" /></View>
+        <View className="identity"><View className={"avatar " + (signedIn ? "avatar-signed" : "")}><Image className={avatarPath ? "avatar-photo" : "avatar-icon"} src={avatarPath || (signedIn ? personTeal : personMuted)} mode={avatarPath ? "aspectFill" : "aspectFit"} onError={avatarPath ? () => { setAvatar(current => current?.path === avatarPath ? null : current) } : undefined} /></View>
           <View className="identity-text"><View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : demoSignedIn ? "演示登录" : "游客模式"}</Text></View><Text className="hero-copy">{wechatSignedIn ? "在其他设备登录同一微信可找回记录" : demoSignedIn ? "正在预览本地登录状态" : "游客也可发起、加入与标注"}</Text></View>
         </View>
         {!signedIn && (canLogin || dataMode === "local-demo") && <View className="profile-login"><ScheduleButton className="primary-button" disabled={changingSession} onClick={() => { void (canLogin ? loginWechat() : previewLogin()) }}><Image className="icon" src={chat} mode="aspectFit" />{changingSession ? "登录中…" : canLogin ? "微信一键登录" : "预览登录界面"}</ScheduleButton><Text className="login-hint">{canLogin ? "登录后会关联此设备的游客记录，昵称仍可自行修改" : "游客记录保存在本机，不登录也可发起、加入与标注"}</Text></View>}
@@ -157,10 +196,12 @@ export default function HomePage() {
       </View>
       <View className="actions-sheet">
         <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={editNickname}><Image className="icon" src={badge} mode="aspectFit" /><Text className="row-name">修改标注显示昵称</Text><Text className="row-value">{nickname}</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
+        {canChooseAvatar && <ScheduleButton className="profile-row avatar-picker" openType="chooseAvatar" disabled={savingAvatar || changingSession} onChooseAvatar={event => { void updateAvatar(event.detail?.avatarUrl) }}><Image className="icon" src={personTeal} mode="aspectFit" /><Text className="row-name">{avatarPath ? "更换头像" : "选用微信头像"}</Text><Text className="row-value">{savingAvatar ? "保存中…" : "仅本机显示"}</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></ScheduleButton>}
+        {!!avatarPath && <View aria-role="button" className="profile-row avatar-reset" hoverClass="pressed" onClick={() => { void resetAvatar() }}><Text className="row-name">移除本机头像</Text></View>}
         <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={() => { void Taro.showModal({ title: "哪天有空统计表", content: dataMode === "remote" ? "v1.0 · 轻量日程投票\n当前记录保存在云端数据库，凭 6 位编号邀请好友一起标注。同一统计表的成员可互相查看昵称与逐日标注，请避免填写敏感个人信息。" : "v1.0 · 轻量日程投票\n当前记录仅存于本机，清除小程序缓存可能导致历史记录丢失。尚未连接真实数据库。", showCancel: false }) }}><Image className="icon" src={info} mode="aspectFit" /><Text className="row-name">关于哪天有空统计表</Text><Text className="row-value mono">v1.0</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
       </View>
       {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); void Taro.showToast({ title: "已退出演示", icon: "none" }) }}>退出登录</ScheduleButton>}
-      {wechatSignedIn && <ScheduleButton className="secondary-button logout" disabled={changingSession} onClick={() => { void logoutWechat() }}>退出微信登录</ScheduleButton>}
+      {wechatSignedIn && <ScheduleButton className="secondary-button logout" disabled={changingSession || savingAvatar} onClick={() => { void logoutWechat() }}>退出微信登录</ScheduleButton>}
     </View>}
     <View className="tab-bar">
       <View aria-role="button" className={"tab " + (tab === "polls" ? "active" : "")} onClick={() => setTab("polls")}><Image className="tab-icon" src={tab === "polls" ? calendarTeal : calendarMuted} mode="aspectFit" /><Text>统计表</Text></View>
@@ -175,9 +216,7 @@ export default function HomePage() {
       <View className="modal-actions"><ScheduleButton className="cancel-button" onClick={closeJoin} disabled={joining}>取消</ScheduleButton><ScheduleButton className="confirm-button" onClick={() => { void confirmJoin() }} disabled={joining}>{joining ? "查询中…" : "加入统计表"}</ScheduleButton></View>
     </View></View>}
     {nicknameOpen && <View className="modal-backdrop" onClick={closeNickname}><View className="join-modal" onClick={e => e.stopPropagation()}>
-      <View className="modal-heading"><Text>修改标注显示昵称</Text><View className="modal-close" onClick={closeNickname}>×</View></View>
-      <View className="join-field"><ScheduleInput className="code-input nickname-input" maxlength={20} value={nicknameDraft} placeholder="请输入 1–20 字符的昵称" onInput={e => { setNicknameDraft(e.detail.value); setNicknameError("") }} confirmType="done" onConfirm={() => { void saveNickname() }} disabled={renaming} />{nicknameError ? <Text className="join-error">{nicknameError}</Text> : dataMode === "remote" && <Text className="small-text">昵称和逐日标注将展示给同一统计表的其他参与者</Text>}</View>
-      <View className="modal-actions"><ScheduleButton className="cancel-button" disabled={renaming} onClick={closeNickname}>取消</ScheduleButton><ScheduleButton className="confirm-button" disabled={renaming} onClick={() => { void saveNickname() }}>保存</ScheduleButton></View>
+      {canFillWechatNickname ? <Form onSubmit={event => { void saveNickname(event.detail.value?.nickname) }}>{nicknameFields}</Form> : nicknameFields}
     </View></View>}
   </View>
 }
