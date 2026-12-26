@@ -5,6 +5,11 @@ project_type = "miniprogram"
 template = "taro"
 version = "0.1.9"
 appliedPatches = [ ]
+sub_id = "d2adfc14"
+name = "Schedule-voter2"
+
+[preview]
+preview_enable = "enabled"
 
 [dev]
 build = [ "bash", ".cozeproj/scripts/dev_build.sh" ]
@@ -49,3 +54,12 @@ validate_win = [
 build = [ "bash", ".cozeproj/scripts/deploy_build.sh" ]
 run = [ "bash", ".cozeproj/scripts/deploy_run.sh" ]
 deps = [ "git", "rsync" ]
+
+[deploy.profile]
+kind = "miniprogram"
+
+[deploy.backend]
+enabled = true
+
+[subprojects]
+path = ["."]

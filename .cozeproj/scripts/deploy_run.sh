@@ -8,7 +8,7 @@ export COZE_WORKSPACE_PATH
 start_service() {
     cd "${COZE_WORKSPACE_PATH}/server/dist"
 
-    local port="${DEPLOY_RUN_PORT:-3000}"
+    local port="${DEPLOY_RUN_PORT:-5000}"
     echo "Starting Static File Server on port ${port} for deploy..."
 
     node ./main.js -p "${port}"

@@ -31,3 +31,6 @@ node-compile-cache/
 *.log
 *.pfx
 *.log.error
+
+# Preview port declaration
+.preview
