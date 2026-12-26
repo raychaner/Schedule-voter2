@@ -13,6 +13,7 @@
 - 开发进度、未完成事项及新聊天交接入口见 [开发进度](开发进度.md)；阶段完成时同步更新。
 - 日期答卷为有空、待定、不行三态及未回答，支持每日期可选个人备注（60 字符）；单击只切换状态，长按或日历下方日期列表的小笔打开备注浮窗，点击窗外暂存，随答卷提交。备注不参与可用人数或推荐计算；活动整体备注独立保留。
 - 当前本地预览流程与验收记录见 [开发进度](开发进度.md)，平台导入、剩余验收和后端契约见 [TRAE 接棒](TRAE接棒.md)。
+- 每次修改并准备交付小程序前端源码、样式或配置后，在项目根目录运行 `corepack pnpm build:weapp`，确认成功更新 `project.config.json` 指定的本工作区 `dist/`。微信开发者工具的「编译」用于加载 Taro 已生成的产物；在开发者工具可用时重新编译并复验本次改动，涉及布局或交互时检查对应界面的实际显示和操作。若构建或模拟器复验受阻，在交付时说明具体情况。`dist/` 作为本地产物保留，不提交 Git。
 - 平台侧运行/预览：根 `.coze` 为单层结构（`[subprojects].path = ["."]`），`project_type = "miniprogram"`，`sub_id = "d2adfc14"`；预览走 `.cozeproj/scripts/dev_run.sh`（`coze dev` 触发，H5 对外 5000、NestJS 内部 3000，重启只用 `coze dev`）；`.preview` 固定 `expose_port = 5000`，已加入 `.gitignore`；部署 `[deploy]` 指向 `deploy_build.sh`/`deploy_run.sh`（`kind = "miniprogram"` + `backend.enabled = true`，服务端口固定 5000）。
 
 ## 后端与数据模式（T5 已接入）
