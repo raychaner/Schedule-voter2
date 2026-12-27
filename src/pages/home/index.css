@@ -28,6 +28,12 @@
 .schedule-page.home .filter-icon { width: 26px; height: 26px; }
 .schedule-page.home .poll-list { display: flex; flex-direction: column; gap: 15px; }
 .schedule-page.home .empty-state { text-align: center; color: var(--muted); padding: 48px 20px; }
+.schedule-page.home .home-status { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 24px; line-height: 1.5; }
+.schedule-page.home .empty-state .home-status { justify-content: center; }
+.schedule-page.home .home-retry { color: var(--primary); min-height: 56px; }
+.schedule-page.home .home-spinner { width: 22px; height: 22px; flex-shrink: 0; border: 3px solid var(--outline); border-top-color: var(--primary); border-radius: 50%; animation: home-spin .85s linear infinite; }
+@keyframes home-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .schedule-page.home .home-spinner { animation: none; } }
 .schedule-page.home .profile-sheet { display: flex; flex-direction: column; gap: 30px; }
 .schedule-page.home .identity { display: flex; align-items: center; gap: 30px; }
 .schedule-page.home .avatar { background: var(--surface-container); }

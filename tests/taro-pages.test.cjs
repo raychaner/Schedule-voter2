@@ -67,7 +67,7 @@ require.extensions['.svg'] = (m, filename) => { m.exports = { default: filename 
 const Home = require('../src/pages/home/index.tsx').default
 const Create = require('../src/pages/create/index.tsx').default
 const Results = require('../src/pages/results/index.tsx').default
-const { polls, identity, dataMode, isValidJoinCode } = require('../src/services/poll.ts')
+const { home, polls, identity, dataMode, isValidJoinCode } = require('../src/services/poll.ts')
 Module._load = originalLoad
 
 function mount(page) {
@@ -122,7 +122,7 @@ test('Taro home loads demo records, validates join code and persists nickname', 
 
 test('WeChat login requires explicit agreement and opens optional first-login profile setup', async () => {
   const services = require('../src/services/poll.ts')
-  const original = { dataMode: services.dataMode, identity: { ...identity }, list: polls.list, taro: { ...taro } }
+  const original = { dataMode: services.dataMode, identity: { ...identity }, getHome: home.getHome, taro: { ...taro } }
   const uploaded = []
   const flow = []
   let allowPrivacy = false
@@ -141,7 +141,7 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
     taro.compressImage = async ({ src }) => ({ tempFilePath: src })
     taro.chooseMedia = async () => ({ tempFiles: [{ tempFilePath: 'wxfile://album-photo' }] })
     taro.getFileSystemManager = () => fs
-    identity.getProfile = async () => activeProfile
+    home.getHome = async () => ({ profile: activeProfile, polls: [] })
     identity.linkWechat = async code => {
       assert.equal(code, 'fixture-wx-code')
       activeProfile = profile
@@ -153,7 +153,6 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
       activeProfile.avatarRevision = image ? 'revision-' + uploaded.length : undefined
       return { avatarRevision: activeProfile.avatarRevision ?? null }
     }
-    polls.list = async () => []
 
     const h = mount(Home)
     h.onShow(); await tick()
@@ -238,7 +237,7 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
   } finally {
     services.dataMode = original.dataMode
     Object.assign(identity, original.identity)
-    polls.list = original.list
+    home.getHome = original.getHome
     delete taro.login
     delete taro.requirePrivacyAuthorize
     delete taro.openPrivacyContract
@@ -252,7 +251,7 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
 
 test('WeChat merge signs in before the choice and keeps the latest answers when dismissed', async () => {
   const services = require('../src/services/poll.ts')
-  const original = { dataMode: services.dataMode, identity: { ...identity }, list: polls.list, taro: { ...taro } }
+  const original = { dataMode: services.dataMode, identity: { ...identity }, getHome: home.getHome, taro: { ...taro } }
   const guest = { id: 'merge-guest', nickname: '游客' }
   const profile = { id: 'merge-wechat', nickname: '微信用户', wechatLinked: true }
   try {
@@ -260,11 +259,10 @@ test('WeChat merge signs in before the choice and keeps the latest answers when 
     taro.getEnv = () => 'WEAPP'
     taro.canIUse = () => true
     taro.requirePrivacyAuthorize = ({ success }) => success()
-    polls.list = async () => []
     for (const [tapIndex, preference] of [[null, 'latest'], [2, 'guest']]) {
       const flow = []
       let activeProfile = guest
-      identity.getProfile = async () => activeProfile
+      home.getHome = async () => ({ profile: activeProfile, polls: [] })
       taro.login = async () => { flow.push('login'); return { code: 'fixture-wx-code' } }
       identity.linkWechat = async () => {
         flow.push('merged')
@@ -293,7 +291,7 @@ test('WeChat merge signs in before the choice and keeps the latest answers when 
   } finally {
     services.dataMode = original.dataMode
     Object.assign(identity, original.identity)
-    polls.list = original.list
+    home.getHome = original.getHome
     delete taro.login
     delete taro.requirePrivacyAuthorize
     delete taro.canIUse
@@ -772,17 +770,109 @@ test('results ignores an older detail response and preserves a draft during refr
 })
 
 test('home ignores an older list response after a newer refresh', async () => {
-  const list = polls.list
+  const getHome = home.getHome
+  const profile = await identity.getProfile()
   let finishOld
-  polls.list = () => new Promise(resolve => { finishOld = resolve })
+  home.getHome = () => new Promise(resolve => { finishOld = () => resolve({ profile, polls: [] }) })
   try {
     const h = mount(Home)
     h.onShow(); await tick()
-    polls.list = list
+    home.getHome = getHome
     h.onShow(); await tick()
-    finishOld([]); await tick()
+    finishOld(); await tick()
     assert.ok(walk(h.render(), n => n.type?.name === 'PollCard' && n.props.poll.code === '284910'))
-  } finally { polls.list = list }
+  } finally { home.getHome = getHome }
+})
+
+test('home shows cached cards during refresh and drops them when the session expires', async () => {
+  const original = { ...home }
+  const snapshot = await home.getHome()
+  let rejectRefresh, expireSession, finishRefresh
+  try {
+    home.getCachedHome = () => snapshot
+    home.getHome = expired => new Promise((resolve, reject) => {
+      expireSession = expired
+      finishRefresh = resolve
+      rejectRefresh = reject
+    })
+    const h = mount(Home)
+    const card = () => walk(h.render(), node => node.type?.name === 'PollCard')
+    assert.ok(card())
+    h.onShow()
+    assert.ok(find(h, 'home-spinner'))
+    assert.ok(card())
+    rejectRefresh(Error('offline')); await tick()
+    assert.ok(card())
+    click(h, 'home-retry')
+    expireSession()
+    assert.equal(card(), undefined)
+    assert.ok(find(h, 'home-spinner'))
+    finishRefresh({ profile: snapshot.profile, polls: [] }); await tick()
+    assert.equal(find(h, 'empty-state').props.children, '暂无统计表')
+  } finally { Object.assign(home, original) }
+})
+
+test('remote home restores a legacy session, caches its summary and clears it on expiration', async () => {
+  const { createRemoteRepository } = require('../src/services/remote/repository.ts')
+  const key = 'schedule-voter2.guest-token.v1'
+  const token = 'a'.repeat(64)
+  const nextToken = 'b'.repeat(64)
+  const snapshot = await home.getHome()
+  const requests = []
+  let expired = false
+  globalThis.PROJECT_DOMAIN = 'https://example.invalid'
+  taro.setStorageSync(key, token)
+  taro.request = async ({ url, header }) => {
+    const route = new URL(url).pathname
+    requests.push(route)
+    if (route === '/api/profile/guest') return { statusCode: 200, data: { status: 'success', data: { token: nextToken } } }
+    if (header.Authorization === 'Bearer ' + token && expired) return { statusCode: 401 }
+    const data = expired ? { profile: { id: 'new-guest', nickname: '新访客' }, polls: [] } : snapshot
+    return { statusCode: 200, data: { status: 'success', data } }
+  }
+  try {
+    const repository = createRemoteRepository()
+    assert.equal(repository.getCachedHome(), undefined)
+    assert.deepEqual(await repository.getHome(), snapshot)
+    assert.deepEqual(requests, ['/api/profile/home'])
+    const cached = createRemoteRepository().getCachedHome()
+    assert.equal(cached.profile.nickname, snapshot.profile.nickname)
+    assert.equal(cached.polls[0].id, snapshot.polls[0].id)
+    assert.equal('candidateDates' in cached.polls[0], false)
+    assert.equal('note' in cached.polls[0], false)
+    expired = true
+    let cleared = false
+    await repository.getHome(() => { cleared = repository.getCachedHome() === undefined })
+    assert.equal(cleared, true)
+    assert.equal(repository.getCachedHome().profile.id, 'new-guest')
+    assert.deepEqual(requests.slice(1), ['/api/profile/home', '/api/profile/guest', '/api/profile/home'])
+  } finally {
+    taro.removeStorageSync(key)
+    delete taro.request
+    delete globalThis.PROJECT_DOMAIN
+  }
+})
+
+test('share card joins and loads only the target poll in one repository call', async () => {
+  const services = require('../src/services/poll.ts')
+  const original = { dataMode: services.dataMode, joinDetail: polls.joinDetail, getDetail: polls.getDetail, getHome: home.getHome }
+  const target = await polls.getDetail('demo-284910')
+  const calls = []
+  try {
+    services.dataMode = 'remote'
+    polls.joinDetail = async code => { calls.push(code); return target }
+    polls.getDetail = async id => { calls.push(id); return target }
+    home.getHome = async () => { calls.push('home'); return { polls: [], profile: {} } }
+    const h = mount(Results)
+    h.onLoad({ invite: '284910' }); await tick()
+    assert.equal(find(h, 'poll-title').props.children, target.title)
+    assert.deepEqual(calls, ['284910'])
+  } finally {
+    services.dataMode = original.dataMode
+    polls.joinDetail = original.joinDetail
+    polls.getDetail = original.getDetail
+    home.getHome = original.getHome
+  }
 })
 
 test('shared back navigation pops to an existing home and relaunches a direct route', async () => {

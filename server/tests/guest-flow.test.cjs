@@ -78,13 +78,21 @@ test('remote API uses private guest sessions and counts only members with submit
   await request(detailPath + '/answers', { token: owner, body: { answers: { [date]: 'free' }, expectedVersion: ownerDetail.answerVersion } })
 
   assert.deepEqual(await request('/polls', { token: guest }), [])
+  await request('/profile/home', { status: 401 })
+  assert.deepEqual(await request('/profile/home', { token: guest }), { profile: guestProfile, polls: [] })
   assert.equal(await request(detailPath, { token: guest }), null)
   assert.equal(await request(detailPath + '/summary', { token: guest }), null)
   await request(detailPath + '/answers', { token: guest, status: 403, body: { answers: { [date]: 'free' } } })
   assert.equal(await request('/polls/join', { token: guest, body: { code: '000000' } }), null)
 
-  await Promise.all([1, 2].map(() => request('/polls/join', { token: guest, body: { code: poll.code } })))
+  const [shareDetail] = await Promise.all([
+    request('/polls/join-detail', { token: guest, body: { code: poll.code } }),
+    request('/polls/join', { token: guest, body: { code: poll.code } }),
+  ])
+  assert.equal(shareDetail.id, poll.id)
+  assert.ok(shareDetail.members.some(member => member.isMe))
   const guestList = await request('/polls', { token: guest })
+  assert.deepEqual(await request('/profile/home', { token: guest }), { profile: guestProfile, polls: guestList })
   assert.deepEqual(guestList.map(item => item.id), [poll.id])
   assert.equal(guestList[0].memberCount, 2)
   assert.equal(guestList[0].submittedCount, 1)
@@ -108,8 +116,9 @@ test('remote API uses private guest sessions and counts only members with submit
   assert.equal(submitted.previews[0].totalCount, 2)
   assert.equal(submitted.allFreeDays, 1)
   await save({}, notesOnly.answerVersion, 409)
-  const rejoined = await request('/polls/join', { token: guest, body: { code: poll.code } })
+  const rejoined = await request('/polls/join-detail', { token: guest, body: { code: poll.code } })
   assert.equal(rejoined.submittedCount, 2)
+  assert.deepEqual(rejoined.members.find(member => member.isMe).answers, { [date]: 'free' })
   assert.equal((await save({}, submitted.answerVersion)).submittedCount, 1)
   const submittedRow = rows.poll_members.find(row => row.member_id === guestProfile.id)
   assert.ok(Number.isFinite(Date.parse(submittedRow.answer_saved_at)))

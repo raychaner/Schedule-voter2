@@ -40,6 +40,13 @@ export class ProfileController {
     return { status: 'success', data: guest }
   }
 
+  @Get('home')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(GuestSessionGuard)
+  async getHome(@CurrentGuest() guest: ProfileIdentity) {
+    return { status: 'success', data: { profile: guest, polls: await this.service.list(guest) } }
+  }
+
   @Get('avatar')
   @Header('Cache-Control', 'private, no-store')
   @UseGuards(GuestSessionGuard)
@@ -84,6 +91,13 @@ export class PollsController {
   async join(@CurrentGuest() guest: ProfileIdentity, @Body() body: { code?: string }) {
     const code = typeof body?.code === 'string' ? body.code : ''
     return { status: 'success', data: await this.service.join(code, guest) }
+  }
+
+  @Post('join-detail')
+  @Header('Cache-Control', 'private, no-store')
+  async joinDetail(@CurrentGuest() guest: ProfileIdentity, @Body() body: { code?: string }) {
+    const code = typeof body?.code === 'string' ? body.code : ''
+    return { status: 'success', data: await this.service.joinDetail(code, guest) }
   }
 
   @Get(':id/summary')

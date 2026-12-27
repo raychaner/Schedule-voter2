@@ -1,4 +1,4 @@
-import type { AnswerStatus, DateAnswers, DateNotes, IdentityRepository, LocalIdentity, PollDetail, PollListItem, PollRepository } from '../../types/poll'
+import type { AnswerStatus, DateAnswers, DateNotes, HomeRepository, IdentityRepository, LocalIdentity, PollDetail, PollListItem, PollRepository } from '../../types/poll'
 import { DATE_NOTE_LIMIT, PollConflictError } from '../../types/poll'
 import { candidateRange, isDateKey, spansYears } from '../../utils/calendar'
 import { validateCreatePoll } from '../../utils/create'
@@ -115,7 +115,7 @@ function memberFor(identity: LocalIdentity): StoredMember {
   return { id: identity.id, nickname: identity.nickname, answers: {}, notes: {} }
 }
 
-export function createLocalRepository(storage: LocalStorage): PollRepository & IdentityRepository {
+export function createLocalRepository(storage: LocalStorage): PollRepository & IdentityRepository & HomeRepository {
   async function write<T>(operation: (state: Snapshot) => T): Promise<T> {
     const run = () => operation(load(storage.read()))
     return storage.withWriteLock ? storage.withWriteLock(run) : run()
@@ -142,7 +142,23 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
     if (!p) throw new Error('未找到统计表')
     return p
   }
+  function listForIdentity(state: Snapshot) {
+    const { identity, polls } = state
+    return polls.filter(p => p.ownerId === identity.id || p.members.some(m => m.id === identity.id)).map(p => listItem(p, identity))
+  }
+  function joinPoll(state: Snapshot, code: string) {
+    const poll = state.polls.find(item => item.code === code)
+    if (poll && !poll.members.some(member => member.id === state.identity.id)) {
+      poll.members.push(memberFor(state.identity))
+      commit(state)
+    }
+    return poll
+  }
   return {
+    async getHome() {
+      const state = await read()
+      return { profile: state.identity, polls: listForIdentity(state) }
+    },
     async getProfile() { return (await read()).identity },
     rename: nickname => write(state => {
       const name = nickname.trim()
@@ -152,22 +168,18 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
       commit(state)
       return { ...state.identity }
     }),
-    async list() {
-      const s = await read()
-      return s.polls.filter(p => p.ownerId === s.identity.id || p.members.some(m => m.id === s.identity.id)).map(p => listItem(p, s.identity))
-    },
+    async list() { return listForIdentity(await read()) },
     async findByCode(code) {
       const s = await read(), p = s.polls.find(item => item.code === code)
       return p ? listItem(p, s.identity) : null
     },
     join: code => write(s => {
-      const p = s.polls.find(item => item.code === code)
-      if (!p) return null
-      if (!p.members.some(m => m.id === s.identity.id)) {
-        p.members.push(memberFor(s.identity))
-        commit(s)
-      }
-      return listItem(p, s.identity)
+      const p = joinPoll(s, code)
+      return p ? listItem(p, s.identity) : null
+    }),
+    joinDetail: code => write(s => {
+      const p = joinPoll(s, code)
+      return p ? detail(p, s.identity) : null
     }),
     async findById(id) {
       const s = await read(), p = s.polls.find(item => item.id === id)

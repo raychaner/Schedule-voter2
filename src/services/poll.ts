@@ -1,4 +1,4 @@
-import type { IdentityRepository, PollRepository } from '../types/poll'
+import type { HomeRepository, IdentityRepository, PollRepository } from '../types/poll'
 import { createLocalRepository } from './local/repository'
 import { deviceStorage } from './local/storage'
 import { createRemoteRepository } from './remote/repository'
@@ -7,11 +7,15 @@ import { createRemoteRepository } from './remote/repository'
 export const dataMode: 'local-demo' | 'remote' =
   typeof TARO_APP_DATA_MODE !== 'undefined' && TARO_APP_DATA_MODE === 'remote' ? 'remote' : 'local-demo'
 
-const repository: PollRepository & IdentityRepository = dataMode === 'remote'
+const repository: PollRepository & IdentityRepository & HomeRepository = dataMode === 'remote'
   ? createRemoteRepository()
   : createLocalRepository(deviceStorage)
 
 export const polls: PollRepository = repository
+export const home: HomeRepository = {
+  getCachedHome: repository.getCachedHome,
+  getHome: repository.getHome,
+}
 export const identity = {
   getProfile: repository.getProfile,
   rename: repository.rename,

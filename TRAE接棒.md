@@ -71,6 +71,7 @@
 | --- | --- | --- | --- | --- |
 | POST | `/api/profile/guest` | 无 | `{ token }` | 建立访客会话，默认昵称「临时访客」；响应禁止缓存 |
 | GET | `/api/profile` | 无 | `{ id, nickname, wechatLinked? }` | 读取当前会话档案，微信会话返回 `wechatLinked: true` |
+| GET | `/api/profile/home` | 无 | `{ profile, polls }` | 一次读取会话资料和本人统计表摘要，响应禁止 HTTP 缓存；前端可在本机复用同一会话的摘要 |
 | POST | `/api/profile/wechat` | `{ code }` | `{ status: 'linked', token, profile, firstLogin, conflictCount }` | 仅从游客发起，服务端通过微信 `code2Session` 校验并立即合并，冲突默认采用较晚提交的答卷 |
 | POST | `/api/profile/wechat/merge` | `{ preference }` | `{ status }` | 使用本次登录签发的会话，15 分钟内可选 `latest`、`guest` 或 `wechat`。改选前校验合并后的答卷版本，返回 `resolved`、`stale` 或 `unavailable` |
 | POST | `/api/profile/logout` | 无 | `null` | 撤销本设备的微信会话，其他设备的会话继续有效 |
@@ -81,6 +82,7 @@
 | POST | `/api/polls` | `{ title, note?, candidateDates }` | `PollListItem` | 校验标题非空且长度 ≤32、备注 trim 后 ≤60 字、日期合法非空且为 `YYYY-MM-DD`；随机生成唯一 6 位 `code`，`is_demo=false`；自动成为成员但尚未提交答卷 |
 | GET | `/api/polls/by-code/:code` | 路径参数 `code` | `PollListItem \| null` | 按 6 位数字字符串查询摘要，找不到返回 `data: null`；首页的口令入口直接调用 `join` |
 | POST | `/api/polls/join` | `{ code }` | `PollListItem \| null` | 口令匹配即写入成员记录，表出现在访客列表中；重复加入保留原答卷，找不到返回 `data: null` |
+| POST | `/api/polls/join-detail` | `{ code }` | `PollDetail \| null` | 分享卡片入口，沿用口令校验及限流，加入后直接返回该表详情 |
 | GET | `/api/polls/:id/summary` | 无 | `PollListItem \| null` | 已加入成员可读摘要；无权限或找不到返回 `data: null` |
 | GET | `/api/polls/:id` | 无 | `PollDetail \| null` | 已加入成员可读详情；无权限或找不到返回 `data: null` |
 | GET | `/api/polls/:id/members/:memberId/avatar` | 无 | JPEG | 仅同表成员可读；成员行 ID 来自当前表，未加入或头像不存在返回 404 |

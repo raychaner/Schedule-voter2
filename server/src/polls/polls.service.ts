@@ -366,7 +366,7 @@ export class PollsService {
     return this.toListItem(p, memberRows, identity)
   }
 
-  async join(code: string, identity: ProfileIdentity): Promise<PollListItem | null> {
+  private async joinPoll(code: string, identity: ProfileIdentity): Promise<PollRow | null> {
     this.assertCodeRateLimit(identity.id)
     if (!/^\d{6}$/.test(code)) return null
     const p = await this.fetchPollRowByCode(code)
@@ -376,7 +376,17 @@ export class PollsService {
       member_id: identity.id,
       nickname: identity.nickname,
     }, { onConflict: 'poll_id,member_id', ignoreDuplicates: true }))
-    return this.toListItem(p, await this.fetchMemberRowsByPollIds([p.id]), identity)
+    return p
+  }
+
+  async join(code: string, identity: ProfileIdentity): Promise<PollListItem | null> {
+    const p = await this.joinPoll(code, identity)
+    return p ? this.toListItem(p, await this.fetchMemberRowsByPollIds([p.id]), identity) : null
+  }
+
+  async joinDetail(code: string, identity: ProfileIdentity): Promise<PollDetail | null> {
+    const p = await this.joinPoll(code, identity)
+    return p ? this.loadDetail(p, identity) : null
   }
 
   async findById(id: string, identity: ProfileIdentity): Promise<PollListItem | null> {
@@ -389,6 +399,10 @@ export class PollsService {
   async getDetail(id: string, identity: ProfileIdentity): Promise<PollDetail | null> {
     const p = await this.fetchPollRowById(id)
     if (!p || !await this.findMembership(id, identity.id)) return null
+    return this.loadDetail(p, identity)
+  }
+
+  private async loadDetail(p: PollRow, identity: ProfileIdentity): Promise<PollDetail> {
     const rows = await this.fetchMemberRowsByPollIds([p.id])
     return this.buildDetail(p, rows, identity, await this.fetchAvatarRevisions(rows.map(row => row.member_id)))
   }

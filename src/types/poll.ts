@@ -71,6 +71,7 @@ export interface EditPollInput {
 
 export interface PollRepository {
   list(): Promise<PollListItem[]>
+  joinDetail(code: string): Promise<PollDetail | null>
   findByCode(code: string): Promise<PollListItem | null>
   join(code: string): Promise<PollListItem | null>
   findById(id: string): Promise<PollListItem | null>
@@ -81,6 +82,11 @@ export interface PollRepository {
 }
 
 export interface LocalIdentity { id: string; nickname: string; wechatLinked?: boolean; avatarRevision?: string }
+export interface HomeSnapshot { profile: LocalIdentity; polls: PollListItem[] }
+export interface HomeRepository {
+  getCachedHome?(): HomeSnapshot | undefined
+  getHome(onSessionExpired?: () => void): Promise<HomeSnapshot>
+}
 export type WechatMergePreference = 'latest' | 'guest' | 'wechat'
 export type WechatLoginResult = { status: 'linked'; profile: LocalIdentity; firstLogin: boolean; conflictCount: number }
 export type WechatMergeResult = { status: 'resolved' | 'stale' | 'unavailable' }

@@ -108,11 +108,10 @@ export default function ResultsPage() {
     const request = ++loadRequest.current
     if (!silent) { setLoading(true); setLoadError(false) }
     try {
-      const joined = !pollId && dataMode === "remote" && isValidJoinCode(invite) ? await polls.join(invite) : null
-      const targetId = pollId || joined?.id
-      const data = targetId ? await polls.getDetail(targetId) : null
+      const data = pollId ? await polls.getDetail(pollId)
+        : dataMode === "remote" && isValidJoinCode(invite) ? await polls.joinDetail(invite) : null
       if (request !== loadRequest.current) return
-      if (joined && data) setId(joined.id)
+      if (!pollId && data) setId(data.id)
       setPoll(data); setDraft(data ? ownAnswers(data) : {}); setDraftNotes(data ? ownNotes(data) : {})
     } catch {
       if (request !== loadRequest.current) return

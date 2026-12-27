@@ -5,7 +5,7 @@ import Taro, { useDidShow } from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { PollCard } from "../../components/poll-card"
 import { ProfileAvatar } from "../../components/profile-avatar"
-import { polls, identity, isValidJoinCode, dataMode } from "../../services/poll"
+import { home, polls, identity, isValidJoinCode, dataMode } from "../../services/poll"
 import { chooseAvatarUpload, readAvatarUpload } from "../../services/platform/wechat-avatar"
 import { openWechatPrivacy, requireWechatPrivacy } from "../../services/platform/wechat-privacy"
 import { profileCounts } from "../../utils/home"
@@ -25,19 +25,21 @@ import { ProfileSetup } from "./profile-setup"
 import "./index.css"
 
 export default function HomePage() {
+  const [cachedHome] = useState(() => home.getCachedHome?.())
   const [tab, setTab] = useState<"polls" | "profile">("polls")
-  const [items, setItems] = useState<PollListItem[]>([])
+  const [items, setItems] = useState<PollListItem[]>(cachedHome?.polls ?? [])
+  const [hasSnapshot, setHasSnapshot] = useState(!!cachedHome)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
-  const [nickname, setNickname] = useState("临时访客")
+  const [nickname, setNickname] = useState(cachedHome?.profile.nickname ?? "临时访客")
   const [joinOpen, setJoinOpen] = useState(false)
   const [joinCode, setJoinCode] = useState("")
   const [joinError, setJoinError] = useState("")
   const [joining, setJoining] = useState(false)
   const joinLock = useRef(false)
   const [demoSignedIn, setDemoSignedIn] = useState(false)
-  const [wechatSignedIn, setWechatSignedIn] = useState(false)
-  const [avatarRevision, setAvatarRevision] = useState<string | null>(null)
+  const [wechatSignedIn, setWechatSignedIn] = useState(cachedHome?.profile.wechatLinked === true)
+  const [avatarRevision, setAvatarRevision] = useState<string | null>(cachedHome?.profile.avatarRevision ?? null)
   const [savingAvatar, setSavingAvatar] = useState(false)
   const avatarLock = useRef(false)
   const [changingSession, setChangingSession] = useState(false)
@@ -66,19 +68,25 @@ export default function HomePage() {
     const request = ++listRequest.current
     setLoading(true); setLoadError(false)
     try {
-      const profile = await identity.getProfile()
-      const all = await polls.list()
+      const { profile, polls: all } = await home.getHome(() => {
+        if (request === listRequest.current) clearHome()
+      })
       if (request !== listRequest.current) return
       setItems(all)
+      setHasSnapshot(true)
       showProfileSession(profile.wechatLinked === true, profile.avatarRevision)
       if (!renameLock.current) setNickname(profile.nickname)
     } catch {
-      if (request === listRequest.current) { setItems([]); setLoadError(true) }
+      if (request === listRequest.current) setLoadError(true)
     } finally { if (request === listRequest.current) setLoading(false) }
   }
   function showProfileSession(linked: boolean, revision?: string) {
     setWechatSignedIn(linked)
     if (!avatarLock.current) setAvatarRevision(linked ? revision ?? null : null)
+  }
+  function clearHome() {
+    setHasSnapshot(false); setItems([])
+    setWechatSignedIn(false); setAvatarRevision(null); setNickname("临时访客")
   }
   useDidShow(() => { void reloadPolls() })
   async function openPoll(id: string) {
@@ -132,6 +140,7 @@ export default function HomePage() {
       await requireWechatPrivacy()
       const result = await link((await Taro.login()).code)
       ++listRequest.current
+      clearHome()
       showProfileSession(true, result.profile.avatarRevision); setNickname(result.profile.nickname)
       if (result.conflictCount > 0) await reviewWechatMerge(result.conflictCount)
       if (result.firstLogin) setSetupOpen(true)
@@ -161,7 +170,8 @@ export default function HomePage() {
     sessionLock.current = true; setChangingSession(true)
     try {
       await identity.logoutWechat()
-      showProfileSession(false); setNickname("临时访客"); setItems([])
+      ++listRequest.current
+      clearHome()
       setAcceptedTerms(false); setLoginError("")
       await reloadPolls()
     } catch { void Taro.showToast({ title: "退出失败，请重试", icon: "none" }) }
@@ -197,6 +207,9 @@ export default function HomePage() {
     finally { renameLock.current = false; setRenaming(false) }
   }
   function closeNickname() { if (!renameLock.current) setNicknameOpen(false) }
+  const loadingStatus = <View className="home-status" role="status"><View className="home-spinner" /><Text>{hasSnapshot ? "正在加载最新内容…" : "正在加载…"}</Text></View>
+  const errorStatus = <View className="home-status home-retry" aria-role="button" onClick={() => { void reloadPolls() }}><Text>{hasSnapshot ? "更新失败，显示上次内容。点击重试" : "加载失败，点击重试"}</Text></View>
+  const refreshStatus = loading ? loadingStatus : loadError ? errorStatus : null
   const agreementLinks = <><Text className="policy-link terms-link" aria-role="button" onClick={() => setPolicy("terms")}>《用户协议》</Text><Text>和</Text><Text className="policy-link privacy-link" aria-role="button" onClick={() => setPolicy("privacy")}>《隐私政策》</Text></>
   const nicknameFields = <>
     <View className="modal-heading"><Text>修改标注显示昵称</Text><View className="modal-close" onClick={closeNickname}>×</View></View>
@@ -218,11 +231,19 @@ export default function HomePage() {
         </View>
       </View>
       <View className="section">
-        <View className="section-heading"><Text className="section-title">我的统计表</Text><Text className="section-count mono">共 {items.length} 个 · {dataMode === "remote" ? "云端" : "本地"}</Text></View>
-        <View className="poll-list">{loading ? <View className="empty-state">正在加载…</View> : loadError ? <View className="empty-state" onClick={() => { void reloadPolls() }}>{dataMode === "remote" ? "云端数据加载失败，点击重试" : "本地数据加载失败（原数据未覆盖），点击重试"}</View> : !items.length ? <View className="empty-state">暂无统计表</View> : items.map(poll => <PollCard key={poll.id} poll={poll} onOpen={openPoll} />)}</View>
+        <View className="section-heading"><Text className="section-title">我的统计表</Text>{hasSnapshot && <Text className="section-count mono">共 {items.length} 个 · {dataMode === "remote" ? "云端" : "本地"}</Text>}</View>
+        {hasSnapshot && refreshStatus}
+        <View className="poll-list">
+          {!hasSnapshot ? <View className="empty-state">{refreshStatus}</View>
+            : items.length ? items.map(poll => <PollCard key={poll.id} poll={poll} onOpen={openPoll} />)
+              : <View className="empty-state">{loading || loadError ? "上次暂无统计表" : "暂无统计表"}</View>}
+        </View>
       </View>
+    </View> : dataMode === "remote" && !hasSnapshot && !wechatSignedIn ? <View className="main">
+      <View className="sheet empty-state">{refreshStatus}</View>
     </View> : <View className="main">
       <View className="sheet profile-sheet">
+        {hasSnapshot && refreshStatus}
         <View className="identity"><ProfileAvatar name={nickname} path={avatarPath} className="avatar" size={108} fallbackIcon={signedIn ? personTeal : personMuted} />
           <View className="identity-text">
             <View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : signedIn ? "已登录" : "游客模式"}</Text></View>
