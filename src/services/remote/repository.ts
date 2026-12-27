@@ -1,6 +1,6 @@
 import Taro from '@tarojs/taro'
 import { Network } from '../../network'
-import { PollConflictError, type CreatePollInput, type DateAnswers, type DateNotes, type EditPollInput, type IdentityRepository, type LocalIdentity, type PollDetail, type PollListItem, type PollRepository, type WechatLoginResult } from '../../types/poll'
+import { PollConflictError, type CreatePollInput, type DateAnswers, type DateNotes, type EditPollInput, type IdentityRepository, type LocalIdentity, type PollDetail, type PollListItem, type PollRepository, type WechatLoginResult, type WechatMergeResult } from '../../types/poll'
 
 const GUEST_TOKEN_KEY = 'schedule-voter2.guest-token.v1'
 const GUEST_TOKEN_PATTERN = /^[a-f0-9]{64}$/
@@ -109,13 +109,13 @@ export function createRemoteRepository(): PollRepository & IdentityRepository {
     getProfile: () => request<LocalIdentity>('GET', '/api/profile'),
     rename: nickname => request<LocalIdentity>('POST', '/api/profile/rename', { nickname }),
     updateAvatar: image => request<{ avatarRevision: string | null }>('POST', '/api/profile/avatar', { image }),
-    async linkWechat(code, preference) {
-      const result = await request<WechatLoginResult & { token?: string }>('POST', '/api/profile/wechat', { code, preference })
-      if (result.status === 'conflict') return { status: 'conflict', conflictCount: result.conflictCount }
+    async linkWechat(code) {
+      const result = await request<WechatLoginResult & { token?: string }>('POST', '/api/profile/wechat', { code })
       if (typeof result.token !== 'string' || !GUEST_TOKEN_PATTERN.test(result.token)) throw new Error('登录会话无效，请重试')
       rememberToken(result.token)
-      return { status: 'linked', profile: result.profile, firstLogin: result.firstLogin === true }
+      return { status: 'linked', profile: result.profile, firstLogin: result.firstLogin === true, conflictCount: result.conflictCount }
     },
+    resolveWechatMerge: preference => request<WechatMergeResult>('POST', '/api/profile/wechat/merge', { preference }),
     async logoutWechat() {
       const token = await getGuestToken()
       await request<null>('POST', '/api/profile/logout', {})

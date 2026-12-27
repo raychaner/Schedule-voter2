@@ -136,11 +136,8 @@ export class PollsService {
     return revisions
   }
 
-  async linkWechat(identity: ProfileIdentity, guestToken: string, code: unknown, preference: unknown) {
+  async linkWechat(identity: ProfileIdentity, guestToken: string, code: unknown) {
     if (identity.wechatLinked) throw new BadRequestException('当前设备已登录微信')
-    if (preference !== undefined && preference !== 'guest' && preference !== 'wechat') {
-      throw new BadRequestException('请选择如何保留冲突的标注')
-    }
     const openid = await exchangeWechatCode(code)
     const token = randomBytes(32).toString('hex')
     const result = await this.run(this.client().rpc('link_poll_wechat', {
@@ -148,12 +145,22 @@ export class PollsService {
       p_guest_hash: guestTokenHash(guestToken),
       p_openid: openid,
       p_token_hash: guestTokenHash(token),
-      p_preference: preference ?? null,
     }))
     if (result?.status === 'expired') throw new UnauthorizedException('游客会话已失效，请重试')
-    if (result?.status === 'conflict') return { status: 'conflict' as const, conflictCount: result.conflictCount }
     if (result?.status !== 'linked') throw new Error('微信登录未完成')
-    return { status: 'linked' as const, token, firstLogin: result.firstLogin === true, profile: result.profile as ProfileIdentity }
+    return { status: 'linked' as const, token, firstLogin: result.firstLogin === true, conflictCount: result.conflictCount, profile: result.profile as ProfileIdentity }
+  }
+
+  async resolveWechatMerge(identity: ProfileIdentity, token: string, preference: unknown) {
+    if (!identity.wechatLinked) throw new ForbiddenException('请先登录微信')
+    if (preference !== 'latest' && preference !== 'guest' && preference !== 'wechat') {
+      throw new BadRequestException('请选择如何保留冲突的标注')
+    }
+    return this.run(this.client().rpc('resolve_poll_wechat_merge', {
+      p_profile_id: identity.id,
+      p_token_hash: guestTokenHash(token),
+      p_preference: preference,
+    }))
   }
 
   async logoutWechat(identity: ProfileIdentity, token: string): Promise<null> {
@@ -475,12 +482,14 @@ export class PollsService {
       if (note.trim()) cleanNotes[key] = note.trim()
     }
 
+    const savedAt = new Date().toISOString()
     const updated = await this.run(this.client().from('poll_members')
       .update({
         answers: clean,
         notes: cleanNotes,
         answer_version: currentRow.answer_version + 1,
-        updated_at: new Date().toISOString(),
+        answer_saved_at: savedAt,
+        updated_at: savedAt,
       })
       .eq('id', currentRow.id)
       .eq('answer_version', currentRow.answer_version)

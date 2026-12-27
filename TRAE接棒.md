@@ -4,33 +4,33 @@
 
 ## 扣子平台侧部署状态（2026-12-26 已完成）
 
-扣子平台（TRAE 轻量版即同一环境）侧已完成下列工作，导入最新 `main` 后无需重复：
+下列事项记录扣子平台（TRAE 轻量版）上一轮部署结果。新版答卷合并按下文第 3 步更新数据库函数，再同步部署前后端。
 
-- **数据库已升级**：`poll_profiles` 增补 `guest_token_hash`、`wechat_openid`、`avatar_data`、`avatar_revision`（后两者可空）并加唯一索引；已建 `poll_wechat_sessions`（`token_hash` 主键 + `profile_id` 外键）；已执行 `server/migrations/link-poll-wechat.sql`，`link_poll_wechat` 事务函数已生效。四张业务表均 `ENABLE ROW LEVEL SECURITY` 且无 policy，函数与 `poll_wechat_sessions` 仅授予 `service_role`。
+- **数据库已升级**：`poll_profiles` 增补 `guest_token_hash`、`wechat_openid`、`avatar_data`、`avatar_revision`（后两者可空）并加唯一索引；已建 `poll_wechat_sessions`（`token_hash` 主键 + `profile_id` 外键）；已执行 `server/migrations/link-poll-wechat.sql`，`link_poll_wechat` 事务函数已生效。四张业务表均 `ENABLE ROW LEVEL SECURITY` 且无 policy，函数与 `poll_wechat_sessions` 仅授予 `service_role`。新版合并需按下文重新执行 SQL 并同步部署。
 - **注意**：`coze-coding-ai db upgrade -s server/src/storage/database/schema.ts` 在本次环境中未实际写入目标库（四张表与新列均未变化），改用等价 SQL 完成同步。后续若新增表结构，建议先用该 CLI 再核对 `information_schema` 实际列，避免误判为已升级。
 - **后端与前端已联通**：预览 H5 对外 `5000`、NestJS 内部 `3000`，`/api` 经 5000 代理；`TARO_APP_DATA_MODE` 默认 `remote`；`PROJECT_DOMAIN` 由平台注入为 `https://<项目>.dev.coze.site`，已确认打进 weapp 产物。
-- **待补的唯一阻塞项**：平台服务端环境变量缺 `WECHAT_APP_ID` 与 `WECHAT_APP_SECRET`（AppID 已知为 `wxaac13a36f4640254`，AppSecret 需项目负责人从微信公众平台取得）。缺这两项时 `/api/profile/wechat` 返回 503「微信登录暂不可用，仍可继续使用游客模式」，其余游客流程不受影响；代码无需改动，配好平台变量后重启即生效。
+- **微信登录待补的平台配置**：平台服务端环境变量缺 `WECHAT_APP_ID` 与 `WECHAT_APP_SECRET`（AppID 已知为 `wxaac13a36f4640254`，AppSecret 需项目负责人从微信公众平台取得）。缺这两项时 `/api/profile/wechat` 返回 503「微信登录暂不可用，仍可继续使用游客模式」，其余游客流程不受影响。配置变量后重启平台服务。
 - **平台侧已验证**：会话令牌签发与校验、统计表创建/改名/成员同步、`link_poll_wechat` 合并事务 10 项断言（首次绑定、同 openid 再绑定被拒、跨设备游客合并、成员行迁移、属主转移、令牌轮换）、后端集成测试与前端 33 项测试全部通过。微信 `code2Session` 交换、官方隐私授权弹窗与 `chooseAvatar` 需要真实凭据与真机，按第 7、8 步人工复验。
 
 
 ## 两批统一部署与验收
 
-微信登录界面已在开发者工具模拟器复验。「微信一键登录」占满卡片内容宽度，与协议区留出触控间距。点复选框或「我已阅读并同意」可勾选和取消，点协议链接只打开正文。协议弹窗的两个按钮等宽并加高，界面已移除本地演示提示和额外确认框。本地模式用于验证界面与交互，微信官方授权和账号绑定按第 7 步用实际 AppID 在真机上验收。本轮界面调整无需追加数据库迁移。
+微信登录界面已在开发者工具模拟器复验。「微信一键登录」占满卡片内容宽度，与协议区留出触控间距。点复选框或「我已阅读并同意」可勾选和取消，点协议链接只打开正文。协议弹窗的两个按钮等宽并加高，界面已移除本地演示提示和额外确认框。本地模式用于验证界面与交互，微信官方授权和账号绑定按第 7 步用实际 AppID 在真机上验收。
 
 1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。保留现有 Supabase 服务端变量，并设置 `WECHAT_APP_ID`（与小程序 `project.config.json` 一致）和 `WECHAT_APP_SECRET`（对应小程序的 AppSecret）。使用扣子平台服务端环境变量，预览和正式环境分别配置。微信登录配置缺失时，其余游客流程仍可使用。
 2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
-3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。即使旧版已部署，也要重跑 SQL 更新绑定函数，使它返回 `firstLogin`。前端和后端从同一提交切换。
+3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。本轮必须重跑 SQL，迁移会新增 `poll_members.answer_saved_at` 和 `poll_wechat_sessions.merge_choices`，并替换绑定函数及新增更正函数。旧答卷用成员行现有更新时间补齐，再以单独的答卷保存时间记录新提交。前端和后端从同一提交切换。
 4. 在隔离的预览数据库用 `coze dev` 联调。确认 H5 代理与微信请求都能正常发送 `Authorization` 头且日志不记录凭据。新版前端首次调用 `POST /api/profile/guest`，后续请求使用同一会话。刷新后昵称与列表仍在。
 5. 用两个独立访客验收。A 创建并标注一个有空日期后提交；B 的首页起初无此表，详情也不可读。B 输入正确的六位口令后直达汇总，返回首页和刷新都能找到该表。重复入表仍只有一份成员记录。此时显示 **1 人已填写**。B 只存备注仍是 **1**；至少标注一个日期并提交后是 **2**；清空全部状态并保存后恢复为 **1**，表仍在 B 的列表。B 可看同表成员昵称和逐日标注，不能编辑活动。另在同一会话两个标签页验证旧草稿返回 409。
 6. 用同一 AppID 的微信开发者工具和真机验证分享卡片。A 在汇总页点分享，B 打开卡片直达汇总并立即出现在 B 的列表。B 此时不增加分母，提交日期状态后才计入。测试重复打开、失效邀请、未登录打开及复制口令。H5 保留复制口令，普通统计表 ID 只对已有成员开放。[Taro 分享钩子文档](https://docs.taro.zone/docs/hooks#useshareappmessage)
-7. 用微信真机验证登录。打开《用户协议》和《隐私政策》，确认登录复选框默认不勾选。未勾选时点登录，确认弹窗只展示协议链接，点链接可按需打开正文。点「暂不登录」后复选框仍未勾选，也未发起登录。重新打开弹窗并点「同意并登录」，确认复选框自动勾选，直接进入微信官方隐私授权流程。手动勾选后点登录也进入同一流程。分别验证拒绝后仍可使用游客模式，以及同意后正常登录。用尚未绑定的测试微信账号登录，确认保留游客记录和编辑权限，并自动打开可跳过的资料设置。分别验证微信昵称、手填昵称、微信头像和相册选择，确认头像在点「保存资料」后才上传。同一微信再次登录可找回同一份列表，退出一台设备不影响另一台。另用已有微信记录和本机游客重复加入同一张表，确认只统计一次。同一日期出现不同状态或备注时，可取消或选择保留微信或游客记录，非冲突日期均保留。[微信官方隐私授权文档](https://developers.weixin.qq.com/miniprogram/dev/framework/user-privacy/PrivacyAuthorize.html)
+7. 用微信真机验证登录。打开《用户协议》和《隐私政策》，确认登录复选框默认不勾选。未勾选时点登录，确认弹窗只展示协议链接，点链接可按需打开正文。点「暂不登录」后复选框仍未勾选，也未发起登录。重新打开弹窗并点「同意并登录」，确认复选框自动勾选，直接进入微信官方隐私授权流程。手动勾选后点登录也进入同一流程。分别验证拒绝后仍可使用游客模式，以及同意后正常登录。用尚未绑定的测试微信账号登录，确认保留游客记录和编辑权限，并自动打开可跳过的资料设置。分别验证微信昵称、手填昵称、微信头像和相册选择，确认头像在点「保存资料」后才上传。同一微信再次登录可找回同一份列表，退出一台设备不影响另一台。另用已有微信记录和本机游客重复加入同一张表，确认只统计一次。同表同日期有不同状态或备注时，先按该表最后一次提交的答卷合并，非冲突内容均保留。分别验证关闭提示或直接退出后仍保留合并结果、改选微信或游客侧时只改冲突项，以及提示打开期间另一设备提交后，旧选择被拒绝且新提交仍可见。[微信官方隐私授权文档](https://developers.weixin.qq.com/miniprogram/dev/framework/user-privacy/PrivacyAuthorize.html)
    - **登录弹窗内的两个协议链接都打开小程序内置正文**（《用户协议》《隐私政策》摘要），不再跳转微信官方隐私指引；关闭正文后回到登录弹窗，勾选状态与登录态都不变。「我的」页的「隐私政策」仍走 `wx.openPrivacyContract` 打开后台正式指引，保留合规入口。`Taro.requirePrivacyAuthorize` 只在真正登录时调用，用于触发微信官方隐私授权。
 8. 在微信「我的」分别测试「上传头像」与「使用当前微信头像」。后者打开微信选择器，由用户选择当前头像；更新微信头像后可再次选择，应用不会主动读取。A 保存后，已入表的 B 在首页卡片发起人、详情页成员名单、逐日列表与浮窗看到新头像，刷新后生效。同一账号换设备也能看到。未入表的访客请求头像应返回 404。删除后各处恢复默认首字。旧版仅本机保存的头像需由用户重新选择后发布。昵称填写仍可选，保存后同表可见。[微信头像昵称填写文档](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/userProfile.html)
 9. 核对微信后台将后端 HTTPS 域名同时加入 `request` 和 `downloadFile` 合法域名，以及备案和类目。在实际 AppID 的微信后台填写并发布《小程序用户隐私保护指引》，如实写明游客标识、微信账号标识、头像与昵称、选中照片、日期标注、备注的用途和可见范围，填写实际保存期限、运营者联系方式及删除和撤回同意方式。项目内自带用户协议和隐私政策摘要，原生入口通过 `wx.openPrivacyContract` 打开后台的正式指引。配置后用未授权的测试身份验证官方弹窗或拒绝行为，再发布同一提交。
    - **隐私类型必须逐项对应**（否则调用相关接口直接报 `errno: 112 api scope is not declared in the privacy agreement`）：`<button open-type="chooseAvatar">` 与 `<input type="nickname">` 对应「收集你的昵称、头像」；`wx.chooseMedia`（相册上传头像）对应「收集你选中的照片或视频信息」。按[隐私接口与处理信息对照表](https://developers.weixin.qq.com/miniprogram/dev/framework/user-privacy/miniprogram-intro.html)填写，其余项按实际是否使用勾选。开发阶段可在微信开发者工具勾选「不校验合法域名」或用 `wx.getPrivacySetting` 观察 `needAuthorization`，但发布前必须在后台真实声明。
-   - 平台已注入的后端域名 `https://<项目>.dev.coze.site` 需加入 `request` 合法域名（头像二进制走 `request` 读取，非 `downloadFile`）。正式发布用部署后的正式域名，两处都要配。
+   - 微信小程序的业务接口使用 `request`，头像下载使用 `downloadFile`。预览使用平台注入的后端域名 `https://<项目>.dev.coze.site`，正式发布使用部署后的正式域名。将对应环境的域名同时加入微信后台的两类合法域名。
 
-本地复验可运行 `pnpm test`、`pnpm build:server` 和 `node --test server/tests/guest-flow.test.cjs`。API 测试使用真实 NestJS HTTP 入口和临时 PostgREST 测试替身。合并事务可在空测试数据库完成两步迁移后运行 `server/tests/wechat-link.test.sql`，测试数据随事务回滚。实际微信凭证交换与原生卡片需要平台和真机复验。
+在项目根目录运行 `pnpm test` 可执行前端测试及后端集成测试。只跑后端可用 `pnpm --filter server test`。后端测试先构建 NestJS，再启动 HTTP 服务并连接临时 PostgREST 测试替身。合并事务可在空测试数据库完成两步迁移后运行 `server/tests/wechat-link.test.sql`，测试数据随事务回滚。实际微信凭证交换与原生卡片需要平台和真机复验。
 
 ## 导入并验收 T4
 
@@ -71,7 +71,8 @@
 | --- | --- | --- | --- | --- |
 | POST | `/api/profile/guest` | 无 | `{ token }` | 建立访客会话，默认昵称「临时访客」；响应禁止缓存 |
 | GET | `/api/profile` | 无 | `{ id, nickname, wechatLinked? }` | 读取当前会话档案，微信会话返回 `wechatLinked: true` |
-| POST | `/api/profile/wechat` | `{ code, preference? }` | `{ status: 'linked', token, profile, firstLogin }` 或 `{ status: 'conflict', conflictCount }` | 仅从游客发起，服务端通过微信 `code2Session` 校验。`firstLogin` 为该微信账号首次绑定。冲突分支不修改记录，选择 `guest` 或 `wechat` 后用新凭证提交 |
+| POST | `/api/profile/wechat` | `{ code }` | `{ status: 'linked', token, profile, firstLogin, conflictCount }` | 仅从游客发起，服务端通过微信 `code2Session` 校验并立即合并，冲突默认采用较晚提交的答卷 |
+| POST | `/api/profile/wechat/merge` | `{ preference }` | `{ status }` | 使用本次登录签发的会话，15 分钟内可选 `latest`、`guest` 或 `wechat`。改选前校验合并后的答卷版本，返回 `resolved`、`stale` 或 `unavailable` |
 | POST | `/api/profile/logout` | 无 | `null` | 撤销本设备的微信会话，其他设备的会话继续有效 |
 | POST | `/api/profile/rename` | `{ nickname }` | `{ id, nickname }` | 校验 trim 后 1–20 字符；同步更新本人所有成员记录昵称 |
 | POST | `/api/profile/avatar` | `{ image }` | `{ avatarRevision }` | 微信已登录账号可上传 base64 图片或传 `null` 移除；单张源图至多 4 MB，后端只保留不带元数据的 96×96 JPEG 缩略图 |

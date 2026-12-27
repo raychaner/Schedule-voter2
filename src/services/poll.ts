@@ -16,6 +16,7 @@ export const identity = {
   getProfile: repository.getProfile,
   rename: repository.rename,
   linkWechat: repository.linkWechat,
+  resolveWechatMerge: repository.resolveWechatMerge,
   logoutWechat: repository.logoutWechat,
   updateAvatar: repository.updateAvatar,
 }

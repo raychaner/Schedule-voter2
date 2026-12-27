@@ -145,7 +145,7 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
     identity.linkWechat = async code => {
       assert.equal(code, 'fixture-wx-code')
       activeProfile = profile
-      return { status: 'linked', profile, firstLogin: true }
+      return { status: 'linked', profile, firstLogin: true, conflictCount: 0 }
     }
     identity.rename = async name => { activeProfile.nickname = name; return activeProfile }
     identity.updateAvatar = async image => {
@@ -246,6 +246,58 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
     delete taro.chooseMedia
     delete taro.canIUse
     delete taro.getFileSystemManager
+    Object.assign(taro, original.taro)
+  }
+})
+
+test('WeChat merge signs in before the choice and keeps the latest answers when dismissed', async () => {
+  const services = require('../src/services/poll.ts')
+  const original = { dataMode: services.dataMode, identity: { ...identity }, list: polls.list, taro: { ...taro } }
+  const guest = { id: 'merge-guest', nickname: '游客' }
+  const profile = { id: 'merge-wechat', nickname: '微信用户', wechatLinked: true }
+  try {
+    services.dataMode = 'remote'
+    taro.getEnv = () => 'WEAPP'
+    taro.canIUse = () => true
+    taro.requirePrivacyAuthorize = ({ success }) => success()
+    polls.list = async () => []
+    for (const [tapIndex, preference] of [[null, 'latest'], [2, 'guest']]) {
+      const flow = []
+      let activeProfile = guest
+      identity.getProfile = async () => activeProfile
+      taro.login = async () => { flow.push('login'); return { code: 'fixture-wx-code' } }
+      identity.linkWechat = async () => {
+        flow.push('merged')
+        activeProfile = profile
+        return { status: 'linked', profile, firstLogin: false, conflictCount: 1 }
+      }
+      identity.resolveWechatMerge = async choice => {
+        flow.push(choice)
+        return { status: 'resolved' }
+      }
+      let closePrompt
+      taro.showActionSheet = () => new Promise((resolve, reject) => {
+        closePrompt = () => tapIndex === null ? reject(new Error('cancel')) : resolve({ tapIndex })
+      })
+      const h = mount(Home)
+      h.onShow(); await tick()
+      walk(h.render(), node => node.props.className?.startsWith('tab ') && node.props.children?.some?.(child => child.props?.children === '我的')).props.onClick()
+      click(h, 'primary-button')
+      click(h, 'agreement-confirm'); await tick()
+      assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
+      assert.deepEqual(flow, ['login', 'merged'])
+      closePrompt(); await tick()
+      assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
+      assert.deepEqual(flow, ['login', 'merged', preference])
+    }
+  } finally {
+    services.dataMode = original.dataMode
+    Object.assign(identity, original.identity)
+    polls.list = original.list
+    delete taro.login
+    delete taro.requirePrivacyAuthorize
+    delete taro.canIUse
+    delete taro.showActionSheet
     Object.assign(taro, original.taro)
   }
 })
@@ -592,6 +644,7 @@ test('Taro full local flow creates, joins as a simulated second identity, votes,
     assert.equal((await polls.getDetail(id)).memberCount, 2)
     const guestResults = mount(Results); guestResults.onLoad({ id }); await tick()
     assert.equal(walk(guestResults.render(), n => n.props.className?.includes('edit-action')), undefined)
+    assert.equal(walk(guestResults.render(), n => n.props.className === 'remove-answer'), undefined)
     click(guestResults, 'vote-main')
     getCell(guestResults, '2026-12-31').props.onClick({})
     getCell(guestResults, '2026-12-31').props.onClick({})
@@ -608,6 +661,39 @@ test('Taro full local flow creates, joins as a simulated second identity, votes,
     assert.match(getCell(reopened,'2026-12-31').props.className,/status-tentative/)
     assert.match(getCell(reopened,'2027-01-01').props.className,/status-unanswered/)
     assert.ok(find(reopened,'note-chip-filled'))
+
+    const originalModal = taro.showModal
+    try {
+      let confirmRemoval
+      taro.showModal = ({ title }) => {
+        assert.equal(title, '移除我的答卷？')
+        return new Promise(resolve => { confirmRemoval = confirm => resolve({ confirm }) })
+      }
+      click(guestResults, 'remove-answer')
+      assert.equal((await polls.getDetail(id)).submittedCount, 2)
+      confirmRemoval(false); await tick()
+      assert.equal((await polls.getDetail(id)).answerVersion, after.answerVersion)
+
+      click(guestResults, 'remove-answer')
+      const newer = await saveCurrent(polls, id, { '2026-12-31': 'busy' }, { '2027-01-01': '另一处提交的备注' })
+      confirmRemoval(true); await tick()
+      assert.match(notices.at(-1), /答卷已更新/)
+      assert.equal((await polls.getDetail(id)).answerVersion, newer.answerVersion)
+
+      click(guestResults, 'remove-answer')
+      confirmRemoval(true); await tick()
+      const removed = await polls.getDetail(id)
+      assert.deepEqual(ownAnswers(removed), {})
+      assert.deepEqual(ownNotes(removed), {})
+      assert.equal(removed.note, '活动说明')
+      assert.equal(removed.memberCount, 2)
+      assert.equal(removed.submittedCount, 1)
+      assert.equal(removed.allFreeDays, 2)
+      assert.deepEqual(summarizeDates(removed).map(day => [day.free, day.total]), [[1, 1], [1, 1]])
+      assert.equal(walk(guestResults.render(), n => n.props.className === 'remove-answer'), undefined)
+      assert.ok((await polls.list()).some(item => item.id === id && item.submittedCount === 1))
+      assert.equal((await saveCurrent(polls, id, { '2026-12-31': 'tentative' }, { '2027-01-01': '次日待确认' })).submittedCount, 2)
+    } finally { taro.showModal = originalModal }
   } finally {
     failNavigate = false
     const latest = taroStorage.getStorageSync(STORAGE_KEY); latest.identity = owner

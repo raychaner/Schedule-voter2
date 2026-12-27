@@ -5,9 +5,12 @@ do $$
 declare
   result jsonb;
 begin
-  assert not has_function_privilege('anon', 'public.link_poll_wechat(text,text,text,text,text)', 'EXECUTE');
-  assert not has_function_privilege('authenticated', 'public.link_poll_wechat(text,text,text,text,text)', 'EXECUTE');
-  assert has_function_privilege('service_role', 'public.link_poll_wechat(text,text,text,text,text)', 'EXECUTE');
+  assert not has_function_privilege('anon', 'public.link_poll_wechat(text,text,text,text)', 'EXECUTE');
+  assert not has_function_privilege('authenticated', 'public.link_poll_wechat(text,text,text,text)', 'EXECUTE');
+  assert has_function_privilege('service_role', 'public.link_poll_wechat(text,text,text,text)', 'EXECUTE');
+  assert not has_function_privilege('anon', 'public.resolve_poll_wechat_merge(text,text,text)', 'EXECUTE');
+  assert not has_function_privilege('authenticated', 'public.resolve_poll_wechat_merge(text,text,text)', 'EXECUTE');
+  assert has_function_privilege('service_role', 'public.resolve_poll_wechat_merge(text,text,text)', 'EXECUTE');
   assert (select count(*) from pg_class where relrowsecurity and oid in (
     'public.poll_profiles'::regclass, 'public.polls'::regclass, 'public.poll_members'::regclass, 'public.poll_wechat_sessions'::regclass
   )) = 4;
@@ -27,19 +30,17 @@ begin
     ('guest-own-member', 'guest-only', 'guest-before-merge', '虚构游客昵称', '{}', '{}', 0),
     ('account-own-member', 'account-only', 'account-before-binding', '虚构微信昵称', '{}', '{}', 0);
 
-  result := link_poll_wechat('account-before-binding', 'account-guest-hash', 'fixture-openid', 'first-session-hash', null);
+  update poll_members set answer_saved_at = now() - interval '2 hours', updated_at = now() where id = 'target-member';
+  update poll_members set answer_saved_at = now() - interval '1 hour', updated_at = now() - interval '1 hour' where id = 'source-member';
+
+  result := link_poll_wechat('account-before-binding', 'account-guest-hash', 'fixture-openid', 'first-session-hash');
   assert result ->> 'status' = 'linked';
   assert (result ->> 'firstLogin')::boolean is true;
   assert result #>> '{profile,id}' = 'account-before-binding';
   assert exists (select 1 from poll_profiles where id = 'account-before-binding' and guest_token_hash is null);
 
-  result := link_poll_wechat('guest-before-merge', 'other-guest-hash', 'fixture-openid', 'second-session-hash', null);
-  assert result ->> 'status' = 'conflict' and (result ->> 'conflictCount')::int = 1;
-  assert (select count(*) from poll_members where poll_id = 'common') = 2;
-  assert (select count(*) from poll_wechat_sessions) = 1;
-
-  result := link_poll_wechat('guest-before-merge', 'other-guest-hash', 'fixture-openid', 'second-session-hash', 'guest');
-  assert result ->> 'status' = 'linked';
+  result := link_poll_wechat('guest-before-merge', 'other-guest-hash', 'fixture-openid', 'second-session-hash');
+  assert result ->> 'status' = 'linked' and (result ->> 'conflictCount')::int = 1;
   assert (result ->> 'firstLogin')::boolean is false;
   assert (select count(*) from poll_members) = 3;
   assert (select count(*) from poll_members where member_id = 'account-before-binding') = 3;
@@ -50,16 +51,34 @@ begin
   assert exists (select 1 from poll_members where id = 'guest-own-member' and nickname = '虚构微信昵称' and answer_version = 1);
   assert (select count(*) from poll_wechat_sessions where profile_id = 'account-before-binding') = 2;
 
-  result := link_poll_wechat('guest-before-merge', 'other-guest-hash', 'fixture-openid', 'stale-session-hash', 'wechat');
+  result := link_poll_wechat('guest-before-merge', 'other-guest-hash', 'fixture-openid', 'stale-session-hash');
   assert result ->> 'status' = 'expired';
 
+  result := resolve_poll_wechat_merge('account-before-binding', 'first-session-hash', 'wechat');
+  assert result ->> 'status' = 'unavailable';
+  result := resolve_poll_wechat_merge('account-before-binding', 'second-session-hash', 'wechat');
+  assert result ->> 'status' = 'resolved';
+  assert exists (select 1 from poll_members where id = 'target-member' and answer_version = 9
+    and answers = '{"2030-03-01":"free","2030-03-02":"tentative","2030-03-03":"free"}'::jsonb
+    and notes = '{"2030-03-01":"微信虚构备注","2030-03-03":"仅游客备注"}'::jsonb);
+  result := resolve_poll_wechat_merge('account-before-binding', 'second-session-hash', 'guest');
+  assert result ->> 'status' = 'unavailable';
+
   insert into poll_profiles (id, nickname, guest_token_hash) values ('third-guest', '临时访客', 'third-guest-hash');
-  insert into poll_members (id, poll_id, member_id, nickname, answers) values
-    ('third-member', 'common', 'third-guest', '临时访客', '{"2030-03-01":"tentative"}');
-  result := link_poll_wechat('third-guest', 'third-guest-hash', 'fixture-openid', 'third-session-hash', 'wechat');
-  assert result ->> 'status' = 'linked';
-  assert exists (select 1 from poll_members where id = 'target-member' and answers ->> '2030-03-01' = 'busy');
+  insert into poll_members (id, poll_id, member_id, nickname, answers, answer_saved_at) values
+    ('third-member', 'common', 'third-guest', '临时访客', '{"2030-03-01":"tentative"}', now() - interval '45 minutes');
+  result := link_poll_wechat('third-guest', 'third-guest-hash', 'fixture-openid', 'third-session-hash');
+  assert result ->> 'status' = 'linked' and (result ->> 'conflictCount')::int = 1;
+  assert exists (select 1 from poll_members where id = 'target-member' and answers ->> '2030-03-01' = 'free');
   assert (select count(*) from poll_members where poll_id = 'common') = 1;
+
+  update poll_members set answers = answers || '{"2030-03-02":"busy"}'::jsonb,
+    answer_version = answer_version + 1, answer_saved_at = now() where id = 'target-member';
+  result := resolve_poll_wechat_merge('account-before-binding', 'third-session-hash', 'guest');
+  assert result ->> 'status' = 'stale';
+  assert exists (select 1 from poll_members where id = 'target-member'
+    and answers = '{"2030-03-01":"free","2030-03-02":"busy","2030-03-03":"free"}'::jsonb);
+  assert exists (select 1 from poll_wechat_sessions where token_hash = 'third-session-hash' and merge_choices is null);
 end;
 $$;
 

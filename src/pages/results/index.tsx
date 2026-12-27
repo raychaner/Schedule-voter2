@@ -123,7 +123,7 @@ export default function ResultsPage() {
     }
   }
   function refreshSummary() {
-    if (id && !loading && !loadError && mode === "summary" && !editOpen && !popover && !editLock.current) void reload(id, true)
+    if (id && !loading && !loadError && mode === "summary" && !editOpen && !popover && !editLock.current && !voteLock.current) void reload(id, true)
   }
   useLoad(options => {
     const invite = options.invite ?? ""
@@ -212,6 +212,29 @@ export default function ResultsPage() {
       else toast("保存失败，标注已保留，请重试")
     }
     finally { voteLock.current = false; setSaving(false) }
+  }
+  async function removeAnswer() {
+    if (!poll?.myAnswerSubmitted || voteLock.current || editLock.current) return
+    voteLock.current = true
+    try {
+      const choice = await Taro.showModal({
+        title: "移除我的答卷？",
+        content: "你在这张表的日期标注和逐日备注将全部删除，你也将从已填写人数中移除。此操作无法撤销，你仍可重新填写。",
+        confirmText: "确认移除",
+        confirmColor: "#a52d22",
+      })
+      if (!choice.confirm) return
+      setSaving(true)
+      ++loadRequest.current
+      const updated = await polls.saveAnswers(poll.id, {}, {}, poll.answerVersion)
+      returnToSummary(updated)
+      toast("已移除你的答卷")
+    } catch (error) {
+      if (error instanceof PollConflictError) {
+        await reload(poll.id, true)
+        toast("答卷已更新，请查看后重新确认")
+      } else toast("移除失败，请重试")
+    } finally { voteLock.current = false; setSaving(false) }
   }
   function primaryAction() {
     if (!poll || voteLock.current) return
@@ -346,6 +369,7 @@ export default function ResultsPage() {
           {!details.length && <View className="empty-details">暂无符合筛选条件的日期</View>}
           {details.map(date => <View key={date.key} id={"detail-" + date.key} className={"sheet date-detail " + (date.key === selectedDate ? "detail-selected" : "")} aria-role="button" onClick={() => pickDate(date.key)}><View className="detail-heading"><DateLabel date={date} /><Text className={"detail-badge status-" + date.status}>{date.badge}</Text></View><DetailRows date={date} pollId={poll.id} /></View>)}
         </View>}
+        {mode === "summary" && poll.myAnswerSubmitted && <ScheduleButton className="remove-answer" disabled={saving} onClick={() => { void removeAnswer() }}>移除我的答卷</ScheduleButton>}
       </View>
       <View className={"bottom-action " + (mode === "vote" ? "bottom-vote" : "")}>{mode === "vote" && !!conflict && <View className="save-conflict" role="alert">{conflict}</View>}{mode === "summary" && <ScheduleButton className="secondary-button footer-share" {...shareProps}><Image className="icon" src={shareTeal} mode="aspectFit" />分享到微信群</ScheduleButton>}<ScheduleButton className="primary-button footer-primary" disabled={saving} onClick={primaryAction}><Image className="icon" src={actionIcon} mode="aspectFit" />{actionText}</ScheduleButton></View>
     </>}

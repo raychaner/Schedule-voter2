@@ -16,8 +16,15 @@ export class ProfileController {
   @Post('wechat')
   @Header('Cache-Control', 'no-store')
   @UseGuards(GuestSessionGuard)
-  async linkWechat(@CurrentGuest() guest: ProfileIdentity, @CurrentSessionToken() token: string, @Body() body: { code?: unknown; preference?: unknown }) {
-    const data = await this.service.linkWechat(guest, token, body?.code, body?.preference)
+  async linkWechat(@CurrentGuest() guest: ProfileIdentity, @CurrentSessionToken() token: string, @Body() body: { code?: unknown }) {
+    const data = await this.service.linkWechat(guest, token, body?.code)
+    return { status: 'success', data }
+  }
+
+  @Post('wechat/merge')
+  @UseGuards(GuestSessionGuard)
+  async resolveWechatMerge(@CurrentGuest() guest: ProfileIdentity, @CurrentSessionToken() token: string, @Body() body: { preference?: unknown }) {
+    const data = await this.service.resolveWechatMerge(guest, token, body?.preference)
     return { status: 'success', data }
   }
 

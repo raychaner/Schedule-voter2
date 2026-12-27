@@ -85,6 +85,7 @@
 .schedule-page.results-page .cell-sub .tiny-dot { width: 11px; height: 11px; }
 .schedule-page.results-page .pressed { opacity: .75; }
 .schedule-page.results-page .details-section { display: flex; flex-direction: column; gap: 15px; }
+.schedule-page.results-page .remove-answer { align-self: center; min-height: 82px; padding: 0 24px; background: transparent; color: #a52d22; font-size: 24px; }
 .schedule-page.results-page .filters { display: inline-flex; gap: 8px; white-space: nowrap; }
 .schedule-page.results-page .filter { border-radius: 999px; background: white; border: 1px solid var(--outline); color: var(--ink); padding: 6px 16px; display: flex; align-items: center; gap: 6px; font-size: 23px; white-space: nowrap; }
 .schedule-page.results-page .filter-selected { background: var(--primary); color: white; border-color: var(--primary); }

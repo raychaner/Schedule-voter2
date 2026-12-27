@@ -81,14 +81,14 @@ export interface PollRepository {
 }
 
 export interface LocalIdentity { id: string; nickname: string; wechatLinked?: boolean; avatarRevision?: string }
-export type WechatMergePreference = 'guest' | 'wechat'
-export type WechatLoginResult =
-  | { status: 'linked'; profile: LocalIdentity; firstLogin: boolean }
-  | { status: 'conflict'; conflictCount: number }
+export type WechatMergePreference = 'latest' | 'guest' | 'wechat'
+export type WechatLoginResult = { status: 'linked'; profile: LocalIdentity; firstLogin: boolean; conflictCount: number }
+export type WechatMergeResult = { status: 'resolved' | 'stale' | 'unavailable' }
 export interface IdentityRepository {
   getProfile(): Promise<LocalIdentity>
   rename(nickname: string): Promise<LocalIdentity>
-  linkWechat?(code: string, preference?: WechatMergePreference): Promise<WechatLoginResult>
+  linkWechat?(code: string): Promise<WechatLoginResult>
+  resolveWechatMerge?(preference: WechatMergePreference): Promise<WechatMergeResult>
   logoutWechat?(): Promise<void>
   updateAvatar?(image: string | null): Promise<{ avatarRevision: string | null }>
 }

@@ -67,6 +67,7 @@ test('remote API uses private guest sessions and counts only members with submit
   assert.equal(JSON.stringify(rows).includes(guest), false)
   await request('/profile/wechat', { token: guest, status: 400, body: { code: '' } })
   await request('/profile/wechat', { token: guest, status: 503, body: { code: 'fixture-code' } })
+  await request('/profile/wechat/merge', { token: guest, status: 403, body: { preference: 'guest' } })
   assert.deepEqual(await request('/profile', { token: guest }), guestProfile)
 
   const date = '2030-02-11'
@@ -110,6 +111,11 @@ test('remote API uses private guest sessions and counts only members with submit
   const rejoined = await request('/polls/join', { token: guest, body: { code: poll.code } })
   assert.equal(rejoined.submittedCount, 2)
   assert.equal((await save({}, submitted.answerVersion)).submittedCount, 1)
+  const submittedRow = rows.poll_members.find(row => row.member_id === guestProfile.id)
+  assert.ok(Number.isFinite(Date.parse(submittedRow.answer_saved_at)))
+  const savedAt = submittedRow.answer_saved_at
+  await request('/profile/rename', { token: guest, body: { nickname: '改名后的访客' } })
+  assert.equal(rows.poll_members.find(row => row.member_id === guestProfile.id).answer_saved_at, savedAt)
   const [remaining] = await request('/polls', { token: guest })
   assert.equal(remaining.id, poll.id)
   assert.equal(remaining.submittedCount, 1)
@@ -117,6 +123,7 @@ test('remote API uses private guest sessions and counts only members with submit
   const wechatDeviceToken = randomBytes(32).toString('hex')
   rows.poll_wechat_sessions.push({ token_hash: createHash('sha256').update(wechatDeviceToken).digest('hex'), profile_id: ownerProfile.id })
   assert.deepEqual(await request('/profile', { token: wechatDeviceToken }), { ...ownerProfile, wechatLinked: true })
+  await request('/profile/wechat/merge', { token: wechatDeviceToken, status: 400, body: { preference: 'invalid' } })
   assert.deepEqual((await request('/polls', { token: wechatDeviceToken })).map(item => item.id), [poll.id])
   const image = await sharp({ create: { width: 130, height: 160, channels: 3, background: 'blue' } }).png().toBuffer()
   await request('/profile/avatar', { token: guest, body: { image: image.toString('base64') }, status: 403 })

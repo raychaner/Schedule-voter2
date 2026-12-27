@@ -12,6 +12,7 @@
 - 用户确认新的长期约定后同步本文件，页面细节与待定规则记录在重构方案。
 - 开发进度、未完成事项及新聊天交接入口见 [开发进度](开发进度.md)；阶段完成时同步更新。
 - 日期答卷为有空、待定、不行三态及未回答，支持每日期可选个人备注（60 字符）；单击只切换状态，长按或日历下方日期列表的小笔打开备注浮窗，点击窗外暂存，随答卷提交。备注不参与可用人数或推荐计算；活动整体备注独立保留。
+- 已提交成员可在统计表汇总页二次确认后移除本人答卷。清空该表的个人日期状态和逐日备注，退出统计分母，保留成员身份和重新填写入口。
 - 当前本地预览流程与验收记录见 [开发进度](开发进度.md)，平台导入、剩余验收和后端契约见 [TRAE 接棒](TRAE接棒.md)。
 - 每次修改并准备交付小程序前端源码、样式或配置后，在项目根目录运行 `corepack pnpm build:weapp`，确认成功更新 `project.config.json` 指定的本工作区 `dist/`。微信开发者工具的「编译」用于加载 Taro 已生成的产物；在开发者工具可用时重新编译并复验本次改动，涉及布局或交互时检查对应界面的实际显示和操作。若构建或模拟器复验受阻，在交付时说明具体情况。`dist/` 作为本地产物保留，不提交 Git。
 - 平台侧运行/预览：根 `.coze` 为单层结构（`[subprojects].path = ["."]`），`project_type = "miniprogram"`，`sub_id = "d2adfc14"`；预览走 `.cozeproj/scripts/dev_run.sh`（`coze dev` 触发，H5 对外 5000、NestJS 内部 3000，重启只用 `coze dev`）；`.preview` 固定 `expose_port = 5000`，已加入 `.gitignore`；部署 `[deploy]` 指向 `deploy_build.sh`/`deploy_run.sh`（`kind = "miniprogram"` + `backend.enabled = true`，服务端口固定 5000）。
@@ -23,7 +24,7 @@
 - **后端模块**：NestJS 代码在 `server/src/polls/`，全局前缀 `/api`，契约见 [TRAE 接棒](TRAE接棒.md)。后端独立维护 `polls.types.ts`，不 import 前端 `src/*`。普通 CRUD 使用 Supabase `.from()`；涉及多表事务的微信绑定使用 Supabase RPC `link_poll_wechat`。会话无效返回 401；参数错误、非成员提交或非发起人编辑、写目标不存在、版本冲突、口令限流依次为 400、403、404、409、429。通过 ID 查询的摘要与详情限已加入成员，找不到或无访问权限返回 200 且 `data: null`。前端把 409 映射为 `PollConflictError`。
 - **数据库与 RLS**：schema 在 `server/src/storage/database/schema.ts`（`poll_profiles`、`polls`、`poll_members`、`poll_wechat_sessions`，另保留平台 `health_check`；目录内只放 `schema.ts` 和官方 `supabase-client.ts`）。用 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts` 同步表结构，再执行 `server/migrations/link-poll-wechat.sql`。业务四表保持 RLS 开启且无 policy，绑定函数仅对 `service_role` 开放。Supabase 环境变量由平台官方加载器读取。
   - **踩坑**：`coze-coding-ai db upgrade` 在本环境未实际写入目标库（四张表与新列均无变化），改为用等价 SQL 同步后再用 `information_schema` 核对。改表结构后务必核对实际列，不要凭命令成功就认为已升级。`server/migrations/link-poll-wechat.sql` 用带 filter 的 `pg` 客户端执行，脚本在 `begin/commit` 内可整体提交。
-  - **绑定合并语义**：`link_poll_wechat` 把同 openid 的另一台设备游客档案合并进微信账号，删除游客档案、成员行迁移到账号、统计表属主转移、签发新会话令牌；同一 openid 再次绑定返回 `expired`；冲突标注由 `p_preference`（`guest`/`wechat`）决定保留哪一侧，无偏好且有冲突时返回 `conflict` 与冲突数。
+  - **绑定合并语义**：`link_poll_wechat` 将当前游客档案合并进对应微信账号，迁移成员行和属主，签发新会话并使旧游客会话失效。同表冲突按 `answer_saved_at` 采用最后提交的答卷，同一时间采用微信侧，非冲突内容均保留。退出或关闭提示时默认合并已生效。`resolve_poll_wechat_merge` 允许本次登录会话在 15 分钟内改用一侧的冲突项，使用合并后的答卷版本防止覆盖后续提交。
 
 - **并发与汇总一致性**：远程 `answerVersion`/`editVersion` 是服务端版本字符串，前端只透传或比较相等。数据库用整数列 `answer_version`/`edit_version` 做 CAS 防并发覆盖。已提交成员某天未标计为未回答；备注与昵称由服务端校验长度（昵称 1–20，整体备注与逐日备注 ≤60）。
 - **微信头像与昵称**：登录和资料填写各自可选。「我的」可从相册上传头像，也可用微信 `chooseAvatar` 选择当前微信头像。后端只保存归一化的小头像，已加入同一表的成员能在统计表卡片、详情成员列表、逐日列表及浮窗看到。头像可替换、移除。昵称用原生 `type="nickname"` 或手动填写，确认后对同表成员可见。

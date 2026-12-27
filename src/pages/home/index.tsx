@@ -130,22 +130,31 @@ export default function HomePage() {
     sessionLock.current = true; setChangingSession(true); setLoginError("")
     try {
       await requireWechatPrivacy()
-      let result = await link((await Taro.login()).code)
-      if (result.status === "conflict") {
-        const choice = await Taro.showActionSheet({
-          itemList: ["冲突日期保留微信记录", "冲突日期保留游客记录"],
-          alertText: `${result.conflictCount} 张表有冲突的标注或备注，其他记录会合并`,
-        }).catch(() => null)
-        if (!choice || (choice.tapIndex !== 0 && choice.tapIndex !== 1)) return
-        result = await link((await Taro.login()).code, choice.tapIndex === 0 ? "wechat" : "guest")
-      }
-      if (result.status !== "linked") throw new Error("微信登录未完成，请重试")
+      const result = await link((await Taro.login()).code)
+      ++listRequest.current
       showProfileSession(true, result.profile.avatarRevision); setNickname(result.profile.nickname)
+      if (result.conflictCount > 0) await reviewWechatMerge(result.conflictCount)
       if (result.firstLogin) setSetupOpen(true)
       await reloadPolls()
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : "微信登录失败，请重试")
     } finally { sessionLock.current = false; setChangingSession(false) }
+  }
+  async function reviewWechatMerge(conflictCount: number) {
+    if (!identity.resolveWechatMerge) return
+    const choice = await Taro.showActionSheet({
+      itemList: ["保留最新答卷", "冲突项改用微信答卷", "冲突项改用游客答卷"],
+      alertText: `${conflictCount} 张表已按最新答卷合并`,
+    }).catch(() => null)
+    const preference = choice?.tapIndex === 1 ? "wechat" : choice?.tapIndex === 2 ? "guest" : "latest"
+    try {
+      const result = await identity.resolveWechatMerge(preference)
+      if (preference !== "latest" && result.status !== "resolved") {
+        void Taro.showToast({ title: result.status === "stale" ? "答卷已更新，请到统计表修改" : "合并选择已失效，请到统计表修改", icon: "none" })
+      }
+    } catch {
+      if (preference !== "latest") void Taro.showToast({ title: "未能确认更正，请查看统计表", icon: "none" })
+    }
   }
   async function logoutWechat() {
     if (!identity.logoutWechat || sessionLock.current || renameLock.current || avatarLock.current) return

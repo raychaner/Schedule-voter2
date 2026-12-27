@@ -20,6 +20,7 @@ export const pollProfiles = pgTable("poll_profiles", {
 export const pollWechatSessions = pgTable("poll_wechat_sessions", {
 	tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),
 	profileId: varchar("profile_id", { length: 64 }).notNull().references(() => pollProfiles.id, { onDelete: 'cascade' }),
+	mergeChoices: jsonb("merge_choices"),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 }, (table) => [index("poll_wechat_sessions_profile_idx").on(table.profileId)]).enableRLS();
 
@@ -50,6 +51,7 @@ export const pollMembers = pgTable("poll_members", {
 	answers: jsonb("answers").notNull().default({}),
 	notes: jsonb("notes").notNull().default({}),
 	answerVersion: integer("answer_version").notNull().default(0),
+	answerSavedAt: timestamp("answer_saved_at", { withTimezone: true, mode: 'string' }),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 }, (table) => [
