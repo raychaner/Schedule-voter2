@@ -100,6 +100,14 @@
 - 平台 `.cozeproj/scripts/dev_run.sh` 与 `.cozeproj/scripts/deploy_build.sh` 顶部默认 `export TARO_APP_DATA_MODE="${TARO_APP_DATA_MODE:-remote}"`。想在平台预览本地模拟流程时，以 `TARO_APP_DATA_MODE=local coze dev` 重启即可，不需要改代码。
 - 远程模式页面文案按 `dataMode === 'remote'` 区分：结果页标签「云端记录」、首页计数后缀「· 云端」、分享弹窗「邀请好友填写」。数据库从不写入演示数据（`is_demo` 恒为 `false`），`isDemo` 字段保留用于兼容本地演示仓库。
 
+### 首页缓存与分享入表
+
+- **本机快照**：`GET /api/profile/home` 成功后，远程仓库把 `{ token, homeScope, home: { profile, polls } }` 写进 `schedule-voter2.guest-token.v1`（对象形式，微信存储直接可用）。`homeScope` 取构建期 `PROJECT_DOMAIN`；作用域或令牌不一致时缓存作废。
+- **首屏顺序**：同一会话再次打开时先渲染快照并显示「正在加载最新内容…」，刷新成功后覆盖；失败保留快照并提示「更新失败，显示上次内容。点击重试」；401 会先清缓存再换新会话重试一次，仍失败则清除旧会话显示内容。
+- **分享入表**：分享路径为 `/pages/results/index?invite=<code>`，页面用 `POST /api/polls/join-detail` 一次完成「加入 + 取详情」，重复进入保留原答卷。首页口令加入仍走 `POST /api/polls/join`（只返回摘要）。
+- **无保活请求**：首页与分享入口都不额外发 `/api/profile` 或 `/api/polls`。
+- 单元验证见 `tests/weapp-runtime.test.cjs`（wx 风格存储与请求层的 4 项语义测试）。注意 `src/services/poll.ts` 在模块加载时即按 `TARO_APP_DATA_MODE` 选定仓库，测试必须先设 `globalThis.TARO_APP_DATA_MODE` 再 require。
+
 ### 数据库、环境变量与上线核对
 
 - **表结构与事务**：按本文件开头两步执行，确认业务四表保持 RLS 开启且无 policy，前端 bundle 无 Supabase URL、数据库凭据或微信 AppSecret。
