@@ -36,4 +36,11 @@
 - **沙箱内无微信开发者工具**：本环境找不到 `wechat-devtools`，微信模拟器复验无法在此完成。微信端行为改用 `tests/weapp-runtime.test.cjs` 以 wx 风格存储与请求层覆盖（4 项：跨重启缓存保留、分享入表只发一次 `join-detail`、刷新失败保留缓存可重试、会话过期清缓存），并在交付时说明需在开发者工具复验的具体步骤。
   - **踩坑**：`src/services/poll.ts` 在模块加载时就按 `TARO_APP_DATA_MODE` 选定仓库，测试里事后赋值 `services.dataMode` 无效；必须先设 `globalThis.TARO_APP_DATA_MODE` 再 require。mock `@tarojs/taro` 需返回 `{ __esModule: true, default: taro }`，否则 `import Taro from` 拿到 undefined。
 
+- **平台环境变量不会自动进入进程 env**：`server/src/platform-env.ts` 的 `loadPlatformEnv()` 在服务启动时调用（`server/src/main.ts`），并被 `wechat-login.ts` 再次兜底调用，通过 `coze_workload_identity` 把平台项目变量写入 `process.env`。
+  - **踩坑**：官方 `supabase-client.ts` 的 `loadEnv()` 在 `COZE_SUPABASE_URL` 已存在时会直接 return，因此 `WECHAT_APP_ID` / `WECHAT_APP_SECRET` 与 `COZE_SUPABASE_SERVICE_ROLE_KEY` 都读不到，微信登录会退化成 503。
+  - **约定**：`loadPlatformEnv()` 只补齐**未定义**（`undefined`）的键，空字符串视为调用方显式设置（后端测试用它模拟缺凭据），不要改成 falsy 判断。
+  - **验证方式**：带 `Authorization: Bearer` 调 `POST /api/profile/wechat`，若返回 400「微信登录凭证已失效」说明凭据已生效、请求真实到达微信 `code2Session`；返回 503「微信登录暂不可用」说明凭据未注入。
+- **部署（`coze deploy`）需带认证**：`export COZE_API_TOKEN="$COZE_WORKLOAD_API_TOKEN"` 后 `coze deploy auth status` 才会显示已登录；否则报 `AUTH_REQUIRED`。
+  - **踩坑**：CLI 会把上传会话写进项目根 `.coze-deploy-upload.json`（含包大小与幂等键）。中途改代码导致包大小变化时，下次部署会以 `PRE_DEPLOY_SOURCE_CHANGED` 拒绝，需先删除该文件重建会话。该文件属临时产物，已加入 `.gitignore`。
+  - **已知阻塞**：平台以 `business_code 130000007`「项目 Owner 积分不足，无法部署」拒绝 `pre_upload`，且 `deploy_app/list` 显示该项目从未创建过部署应用。这是账户额度问题，不是代码或 `.coze` 配置问题。
 - **T6 提审前合规待办**：MP 后台隐私指引需声明可选登录使用的微信账号标识、用户主动选用的云端头像、昵称、日期标注与备注的用途、存储期限和联系方式。配置后端 HTTPS `request` 与 `downloadFile` 合法域名，按实际 AppID `wxaac13a36f4640254` 核对类目、备案及隐私指引生效状态，并用真机验收游客、原生分享、登录和资料填写。

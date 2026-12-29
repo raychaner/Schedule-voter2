@@ -2,15 +2,20 @@
 
 > T4 已通过平台验收，T5 初版已接入扣子平台。游客会话、口令入表、微信分享和登录绑定两批改动统一交接。导入交接消息指定的第二批提交即可获得全部改动。
 
-## 扣子平台侧部署状态（2026-12-26 已完成）
+## 扣子平台侧部署状态（2026-12-30 更新）
 
-下列事项记录扣子平台（TRAE 轻量版）上一轮部署结果。新版答卷合并按下文第 3 步更新数据库函数，再同步部署前后端。
+下列事项记录扣子平台（TRAE 轻量版）的部署结果与当前阻塞。新版答卷合并按下文第 3 步更新数据库函数，再同步部署前后端。
 
 - **数据库已升级**：`poll_profiles` 增补 `guest_token_hash`、`wechat_openid`、`avatar_data`、`avatar_revision`（后两者可空）并加唯一索引；已建 `poll_wechat_sessions`（`token_hash` 主键 + `profile_id` 外键）；已执行 `server/migrations/link-poll-wechat.sql`，`link_poll_wechat` 事务函数已生效。四张业务表均 `ENABLE ROW LEVEL SECURITY` 且无 policy，函数与 `poll_wechat_sessions` 仅授予 `service_role`。新版合并需按下文重新执行 SQL 并同步部署。
 - **注意**：`coze-coding-ai db upgrade -s server/src/storage/database/schema.ts` 在本次环境中未实际写入目标库（四张表与新列均未变化），改用等价 SQL 完成同步。后续若新增表结构，建议先用该 CLI 再核对 `information_schema` 实际列，避免误判为已升级。
 - **后端与前端已联通**：预览 H5 对外 `5000`、NestJS 内部 `3000`，`/api` 经 5000 代理；`TARO_APP_DATA_MODE` 默认 `remote`；`PROJECT_DOMAIN` 由平台注入为 `https://<项目>.dev.coze.site`，已确认打进 weapp 产物。
-- **微信登录待补的平台配置**：平台服务端环境变量缺 `WECHAT_APP_ID` 与 `WECHAT_APP_SECRET`（AppID 已知为 `wxaac13a36f4640254`，AppSecret 需项目负责人从微信公众平台取得）。缺这两项时 `/api/profile/wechat` 返回 503「微信登录暂不可用，仍可继续使用游客模式」，其余游客流程不受影响。配置变量后重启平台服务。
-- **平台侧已验证**：会话令牌签发与校验、统计表创建/改名/成员同步、`link_poll_wechat` 合并事务 10 项断言（首次绑定、同 openid 再绑定被拒、跨设备游客合并、成员行迁移、属主转移、令牌轮换）、后端集成测试与前端 33 项测试全部通过。微信 `code2Session` 交换、官方隐私授权弹窗与 `chooseAvatar` 需要真实凭据与真机，按第 7、8 步人工复验。
+- **微信凭据已配置且可读**：`WECHAT_APP_ID`（与 `project.config.json` 的 `wxaac13a36f4640254` 一致）与 `WECHAT_APP_SECRET` 已写入平台服务端环境变量。
+  - **注意**：平台项目环境变量不会自动进入进程 `env`，官方 `supabase-client.ts` 的 `loadEnv()` 在 `COZE_SUPABASE_URL` 已存在时会直接 return，导致微信变量读不到、`/api/profile/wechat` 一律 503。已新增 `server/src/platform-env.ts` 的 `loadPlatformEnv()`，在 `server/src/main.ts` 启动时调用并在 `wechat-login.ts` 兜底调用；只补齐 `undefined` 的键（空字符串视为显式设置，后端测试用它模拟缺凭据）。
+  - **验证方式**：带 `Authorization: Bearer` 调 `POST /api/profile/wechat`，返回 400「微信登录凭证已失效」说明凭据已生效且请求真实到达微信 `code2Session`；返回 503 说明凭据未注入。
+- **平台侧已验证**：会话令牌签发与校验、统计表创建/改名/成员同步、`link_poll_wechat` 合并事务 10 项断言（首次绑定、同 openid 再绑定被拒、跨设备游客合并、成员行迁移、属主转移、令牌轮换）、后端集成测试与前端 40 项测试全部通过。微信 `code2Session` 交换、官方隐私授权弹窗与 `chooseAvatar` 需要真机，按第 7、8 步人工复验。
+- **生产部署尚未落地（账户额度阻塞）**：`coze deploy` 的构建与打包成功（weapp 构建 10.80s，包 2767804 bytes），但 `pre_upload` 被平台以 `business_code 130000007`「项目 Owner 积分不足，无法部署」拒绝；不带 `--project-id` 时报「TRAE credit quota exhausted」。`deploy_app/list` 对 project_id `7723418258824773670` 返回空列表，说明该小程序**从未创建过部署应用**，线上不存在生产部署。
+  - **部署命令**：`export COZE_API_TOKEN="$COZE_WORKLOAD_API_TOKEN"`（否则报 `AUTH_REQUIRED`）后执行 `coze deploy --application-type mini_program --project-id 7723418258824773670 --yes`。
+  - **踩坑**：CLI 把上传会话写进项目根 `.coze-deploy-upload.json`（含包大小与幂等键）。中途改代码使包大小变化后，下次部署会以 `PRE_DEPLOY_SOURCE_CHANGED` 拒绝，需先删该文件重建会话。该文件已加入 `.gitignore`。
 
 
 ## 两批统一部署与验收

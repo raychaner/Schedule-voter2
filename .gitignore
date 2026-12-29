@@ -34,3 +34,4 @@ node-compile-cache/
 
 # Preview port declaration
 .preview
+.coze-deploy-upload.json
