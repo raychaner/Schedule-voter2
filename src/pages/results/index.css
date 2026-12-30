@@ -12,7 +12,6 @@
 .schedule-page.results-page .byline, .schedule-page.results-page .body-copy { font-size: 27px; line-height: 1.5; color: var(--muted); }
 .schedule-page.results-page .byline { display: flex; align-items: center; gap: 6px; }
 .schedule-page.results-page .creator { font-weight: 600; color: var(--ink); }
-.schedule-page.results-page .note { align-self: flex-start; background: var(--surface-low); border: 1px solid rgba(188,201,198,.4); border-radius: 23px; padding: 7px 15px; font-size: 27px; color: var(--muted); word-break: break-word; }
 .schedule-page.results-page .code-row { display: flex; gap: 8px; align-items: center; }
 .schedule-page.results-page .code-chip, .schedule-page.results-page .copy-chip { border: 1px solid var(--outline); background: var(--surface-low); border-radius: 999px; padding: 2px 15px; font-size: 23px; line-height: 1.5; }
 .schedule-page.results-page .copy-chip { display: flex; align-items: center; gap: 4px; background: white; color: var(--primary); font-weight: 500; }
@@ -68,13 +67,6 @@
 .schedule-page.results-page .cell-empty, .schedule-page.results-page .cell-disabled, .schedule-page.results-page .date-cell { width: 100%; min-width: 0; min-height: 88px; box-sizing: border-box; display: flex; justify-content: center; align-items: center; }
 .schedule-page.results-page .cell-disabled { font-size: 27px; color: #c4cfcc; font-weight: 600; }
 .schedule-page.results-page .date-cell { position: relative; flex-direction: column; gap: 4px; border: 1px solid var(--outline); border-radius: 21px; padding: 6px 0; }
-.schedule-page.results-page .cell-note-icon { position: absolute; width: 19px; height: 19px; right: 4px; top: 4px; }
-.schedule-page.results-page .note-chip-section { display: flex; flex-direction: column; gap: 12px; padding-top: 18px; border-top: 1px solid var(--outline); }
-.schedule-page.results-page .note-chip-list { display: flex; flex-wrap: wrap; gap: 10px; }
-.schedule-page.results-page .note-chip { display: flex; align-items: center; gap: 8px; min-height: 60px; border-radius: 999px; border: 1px solid var(--outline); padding: 6px 14px; font-size: 23px; white-space: nowrap; }
-.schedule-page.results-page .note-chip-pen { width: 27px; height: 27px; flex-shrink: 0; opacity: .65; }
-.schedule-page.results-page .note-chip-filled .note-chip-pen { opacity: 1; }
-.schedule-page.results-page .note-chip-filled { border-color: var(--primary); }
 .schedule-page.results-page .date-cell.status-free { border-color: rgba(21,128,61,.35); }
 .schedule-page.results-page .date-cell.status-tentative { border-color: rgba(180,83,9,.35); }
 .schedule-page.results-page .date-cell.status-busy { border-color: rgba(220,38,38,.35); }
@@ -109,11 +101,6 @@
 .schedule-page.results-page .popover-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .schedule-page.results-page .popover-summary { display: inline-block; border-radius: 999px; padding: 3px 13px; margin: 4px 0 12px; font-size: 23px; }
 .schedule-page.results-page .date-popover-card .person-name { font-size: 25px; }
-.schedule-page.results-page .note-popover-layer { position: fixed; inset: 0; z-index: 45; display: flex; justify-content: center; align-items: center; padding: 30px; }
-.schedule-page.results-page .note-popover-backdrop { position: absolute; inset: 0; background: rgba(23,49,45,.12); }
-.schedule-page.results-page .note-popover-card { position: relative; width: 100%; max-width: 620px; box-sizing: border-box; border-radius: 26px; padding: 26px; background: white; border: 1px solid var(--outline); box-shadow: 0 8px 32px rgba(23,49,45,.22); display: flex; flex-direction: column; gap: 16px; }
-.schedule-page.results-page .date-note-input { box-sizing: border-box; width: 100%; height: 144px; padding: 16px; font-size: 28px; line-height: 1.5; background: var(--surface-low); border: 1px solid var(--outline); border-radius: 16px; }
-.schedule-page.results-page .note-popover-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 22px; }
 .schedule-page.results-page .bottom-action { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; display: flex; gap: 15px; background: white; padding: 15px 30px calc(15px + env(safe-area-inset-bottom)); border-top: 1px solid var(--outline); }
 .schedule-page.results-page .footer-share, .schedule-page.results-page .footer-primary { flex: 1 1 0; min-width: 0; width: auto; padding: 12px 8px; white-space: nowrap; font-size: 26px; }
 .schedule-page.results-page .bottom-vote .footer-primary { width: 100%; font-size: 29px; font-weight: 600; }

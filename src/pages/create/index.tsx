@@ -25,7 +25,6 @@ const months = Array.from({ length: 12 }, (_, i) => i + 1)
 
 export default function CreatePage() {
   const [title, setTitle] = useState("")
-  const [note, setNote] = useState("")
   const [{ year, month }, setMonth] = useState(currentMonth)
   const [yearPicker, setYearPicker] = useState(year)
   const [selectedDates, setSelectedDates] = useState<string[]>([])
@@ -36,7 +35,7 @@ export default function CreatePage() {
   const [savedId, setSavedId] = useState("")
   const saveLock = useRef(false)
   const savedIdRef = useRef("")
-  const dirty = !!(title || note || selectedDates.length) && !savedId
+  const dirty = !!(title || selectedDates.length) && !savedId
   const locked = saving || !!savedId
   const cells = buildCalendar(year, month, selectedDates)
   const selectedChips = selectedDateChips(selectedDates, year)
@@ -72,7 +71,7 @@ export default function CreatePage() {
     if (saveLock.current) return
     setLeaveModalOpen(false); setSubmitError("")
     if (!savedIdRef.current) {
-      const input = { title: title.trim(), note: note.trim(), candidateDates: [...selectedDates] }
+      const input = { title: title.trim(), candidateDates: [...selectedDates] }
       const validationError = validateCreatePoll(input)
       if (validationError) { void Taro.showToast({ title: validationError, icon: "none" }); return }
       saveLock.current = true; setSaving(true)
@@ -104,7 +103,6 @@ export default function CreatePage() {
       <View className="form-card">
         <View className="field"><Text className="field-title">活动或会议主题</Text><ScheduleInput className="form-input" value={title} placeholder="例如：元旦跨年聚餐 & 桌游局" placeholderClass="input-placeholder" maxlength={32} onInput={e => { if (!locked) setTitle(e.detail.value.slice(0, 32)) }} disabled={locked} /></View>
         <ScrollView className="topics-scroll" scrollX showScrollbar={false} enhanced><View className="topic-list">{topics.map(topic => <View aria-role="button" className="topic-chip" key={topic.label} hoverClass="pressed" onClick={() => { if (!locked) setTitle(topic.value) }}>{topic.label}</View>)}</View></ScrollView>
-        <View className="field note-field"><Text className="field-label">补充说明（选填）</Text><ScheduleInput className="form-input" value={note} placeholder="时间段、地点偏好或提醒事项" placeholderClass="input-placeholder" maxlength={60} onInput={e => { if (!locked) setNote(e.detail.value.slice(0, 60)) }} disabled={locked} /></View>
       </View>
       <View className="calendar-card">
         <View className="card-heading"><View className="card-heading-text"><Text className="card-title">选择可投票日期</Text><Text className="field-label">点选日期即可加入或取消候选</Text></View><Text className="selected-count mono">已选 {selectedDates.length} 天</Text></View>

@@ -306,8 +306,7 @@ test('Taro create validates required fields, retains draft on failure and retrie
   assert.match(notices.at(-1), /主题/)
   const title = walk(h.render(), n => n.props.className === 'form-input' && n.props.maxlength === 32)
   title.props.onInput({ detail: { value: '测试跨年活动' } })
-  const note = walk(h.render(), n => n.props.className === 'form-input' && n.props.maxlength === 60)
-  note.props.onInput({ detail: { value: '测试备注' } })
+  assert.equal(walk(h.render(), n => n.props.className === 'form-input' && n.props.maxlength === 60), undefined)
   const calendar = walk(h.render(), n => n.type?.name === 'CandidateCalendar')
   calendar.props.onToggle('2026-12-31')
   calendar.props.onToggle('2027-01-01')
@@ -334,7 +333,7 @@ test('Taro create validates required fields, retains draft on failure and retrie
   assert.equal((await polls.list()).length, base + 1)
   const poll = await polls.getDetail(new URLSearchParams(first.split('?')[1]).get('id'))
   assert.deepEqual(poll.candidateDates, ['2026-12-31', '2027-01-01'])
-  assert.equal(poll.note, '测试备注')
+  assert.equal(poll.note, '')
 })
 
 test('Taro renders member names and avatars in both daily details and the date popover', async () => {
@@ -348,7 +347,7 @@ test('Taro renders member names and avatars in both daily details and the date p
     assert.ok(details)
     const tree = details.type(details.props)
     const row = walk(tree, node => node.props.className === 'detail-row')
-    const person = row.props.children[1].find(node => node.props.children[1].props.children[0] === '林晓')
+    const person = row.props.children[1].find(node => node.props.children[1].props.children === '林晓')
     assert.equal(person.props.className, 'detail-person')
     assert.equal(person.props.children[0].type.name, 'ProfileAvatar')
     assert.equal(person.props.children[1].props.className, 'person-name')
@@ -359,11 +358,13 @@ test('Taro renders member names and avatars in both daily details and the date p
   assertPeople(find(h, 'date-popover-card'))
 })
 
-test('Taro results preserves independent drafts, long press cannot rotate status, note-only date stays unanswered, failed save retains draft', async () => {
+test('Taro results hides historical notes, keeps status drafts after failure and discards changes', async () => {
   const created = await polls.create({ title: '备注测试', note: '活动整体备注', candidateDates: ['2026-12-31', '2027-01-01'] })
+  await saveCurrent(polls, created.id, {}, { '2027-01-01': '历史逐日备注' })
   const h = mount(Results)
   h.onLoad({ id: created.id }); await tick()
   assert.ok(find(h, 'recommendation'))
+  assert.equal(walk(h.render(), n => n.props.className === 'note'), undefined)
   const date = key => walk(h.render(), node => node.props.id === 'date-' + key)
   // Summary opens date detail without changing the stored answer.
   let stopped = 0
@@ -379,15 +380,12 @@ test('Taro results preserves independent drafts, long press cannot rotate status
   assert.equal(walk(h.render(), node => node.props.className?.includes('date-popover-card')), undefined)
   click(h, 'vote-main')
   const first = date('2026-12-31')
-  first.props.onTouchStart(); first.props.onClick({})
+  first.props.onClick({})
   assert.match(date('2026-12-31').props.className, /status-free/)
   const second = date('2027-01-01')
-  second.props.onTouchStart(); second.props.onLongPress(); second.props.onClick({})
-  assert.match(date('2027-01-01').props.className, /status-unanswered/)
-  input(h, 'date-note-input', '晚上7点后有空'.repeat(15))
-  assert.equal(find(h, 'date-note-input').props.value.length, 60)
-  click(h, 'note-popover-backdrop')
-  assert.match(date('2027-01-01').props.className, /status-unanswered/)
+  assert.equal(second.props.onLongPress, undefined)
+  assert.equal(walk(h.render(), n => n.props.className === 'note-popover-card'), undefined)
+  assert.match(second.props.className, /status-unanswered/)
   assert.equal((await polls.getDetail(created.id)).submittedCount, 0)
   const header = walk(h.render(), n => n.type?.name === 'ScheduleHeader')
   header.props.onBack()
@@ -397,17 +395,17 @@ test('Taro results preserves independent drafts, long press cannot rotate status
   polls.saveAnswers = async () => { throw Error('simulated write failure') }
   try { click(h, 'vote-main'); await tick() } finally { polls.saveAnswers = save }
   assert.match(notices.at(-1), /保存失败/)
-  assert.ok(find(h, 'note-chip-filled'))
+  assert.match(date('2026-12-31').props.className, /status-free/)
   click(h, 'vote-main'); await tick()
   assert.ok(find(h, 'recommendation'))
   const persisted = await polls.getDetail(created.id)
   const me = persisted.members.find(member => member.isMe)
   assert.deepEqual(me.answers, { '2026-12-31': 'free' })
-  assert.equal(me.notes['2027-01-01'].length, 60)
+  assert.deepEqual(me.notes, { '2027-01-01': '历史逐日备注' })
   assert.equal(persisted.note, '活动整体备注')
   assert.equal(persisted.allFreeDays, 1)
   click(h, 'vote-main')
-  date('2026-12-31').props.onTouchStart(); date('2026-12-31').props.onClick({})
+  date('2026-12-31').props.onClick({})
   assert.match(date('2026-12-31').props.className, /status-tentative/)
   walk(h.render(), n => n.type?.name === 'ScheduleHeader').props.onBack()
   click(h, 'discard-button'); await tick()
@@ -428,6 +426,7 @@ test('Taro results owner editor locks existing dates, adds candidate and leaves 
   click(h, 'edit-submit'); await tick()
   const updated = await polls.getDetail(created.id)
   assert.equal(updated.title, '新主题')
+  assert.equal(updated.note, '旧活动备注')
   assert.deepEqual(updated.candidateDates, ['2026-12-30', '2026-12-31'])
   assert.deepEqual(updated.members.find(m => m.isMe).notes, {'2026-12-31': '个人备注'})
   assert.deepEqual(updated.members.find(m => m.isMe).answers, {'2026-12-31': 'free'})
@@ -596,7 +595,7 @@ test('date notes are optional, validated, and do not count as availability answe
   const answered = await saveCurrent(polls, current.id, { '2027-01-02': 'free' }, ownNotes(saved))
   assert.equal(answered.submittedCount, 1)
   assert.equal(summarizeDates(answered)[0].status, 'unanswered')
-  assert.equal(summarizeDates(answered)[0].rows[0].people[0].note, '稍后确认')
+  assert.equal(summarizeDates(answered)[0].rows[0].people[0].note, undefined)
   assert.equal(answered.note, '活动备注')
 })
 
@@ -609,7 +608,6 @@ test('Taro full local flow creates, joins as a simulated second identity, votes,
   assert.equal(routes.at(-1), '/pages/create/index')
   const create = mount(Create)
   walk(create.render(), n => n.props.className === 'form-input' && n.props.maxlength === 32).props.onInput({ detail: { value: '全流程跨年活动' } })
-  walk(create.render(), n => n.props.className === 'form-input' && n.props.maxlength === 60).props.onInput({ detail: { value: '活动说明' } })
   const calendar = walk(create.render(), n => n.type?.name === 'CandidateCalendar')
   calendar.props.onToggle('2026-12-31'); calendar.props.onToggle('2027-01-01')
   click(create, 'primary-button'); await tick()
@@ -646,9 +644,6 @@ test('Taro full local flow creates, joins as a simulated second identity, votes,
     click(guestResults, 'vote-main')
     getCell(guestResults, '2026-12-31').props.onClick({})
     getCell(guestResults, '2026-12-31').props.onClick({})
-    getCell(guestResults, '2027-01-01').props.onLongPress()
-    input(guestResults, 'date-note-input', '次日待确认')
-    click(guestResults, 'note-popover-backdrop')
     click(guestResults, 'footer-primary'); await tick()
     const after = await polls.getDetail(id)
     assert.equal(after.submittedCount, 2); assert.equal(after.allFreeDays, 0)
@@ -658,7 +653,6 @@ test('Taro full local flow creates, joins as a simulated second identity, votes,
     click(reopened, 'vote-main')
     assert.match(getCell(reopened,'2026-12-31').props.className,/status-tentative/)
     assert.match(getCell(reopened,'2027-01-01').props.className,/status-unanswered/)
-    assert.ok(find(reopened,'note-chip-filled'))
 
     const originalModal = taro.showModal
     try {
@@ -683,7 +677,7 @@ test('Taro full local flow creates, joins as a simulated second identity, votes,
       const removed = await polls.getDetail(id)
       assert.deepEqual(ownAnswers(removed), {})
       assert.deepEqual(ownNotes(removed), {})
-      assert.equal(removed.note, '活动说明')
+      assert.equal(removed.note, '')
       assert.equal(removed.memberCount, 2)
       assert.equal(removed.submittedCount, 1)
       assert.equal(removed.allFreeDays, 2)
@@ -711,7 +705,7 @@ test('Taro full local flow creates, joins as a simulated second identity, votes,
   assert.equal(card.props.poll.allFreeDays,0)
 })
 
-test('Taro focus mode hides summary while retaining both action buttons and note editor', async () => {
+test('Taro focus mode hides summary while retaining both action buttons without a note editor', async () => {
   const h = mount(Results); h.onLoad({ id: 'demo-284910' }); await tick()
   const summary = h.render()
   assert.ok(walk(summary, n => n.props.id === 'recommendation-card'))
@@ -721,7 +715,7 @@ test('Taro focus mode hides summary while retaining both action buttons and note
   assert.equal(walk(vote, n => n.props.className === 'details-section'), undefined)
   assert.equal(walk(vote, n => n.props.className?.includes('footer-share')), undefined)
   assert.ok(find(h, 'vote-main')); assert.ok(find(h, 'footer-primary'))
-  assert.ok(find(h, 'note-chip-pen'))
+  assert.equal(walk(vote, n => n.props.className === 'note-chip-section'), undefined)
 })
 
 test('Taro project has three configured routes, local-only index policy, original icons and compact controls', () => {

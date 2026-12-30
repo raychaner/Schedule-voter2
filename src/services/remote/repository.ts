@@ -165,7 +165,7 @@ export function createRemoteRepository(): PollRepository & IdentityRepository & 
     findById: id => request<PollListItem | null>('GET', '/api/polls/' + encodeURIComponent(id) + '/summary'),
     create: (input: CreatePollInput) => request<PollListItem>('POST', '/api/polls', { ...input }),
     getDetail: id => request<PollDetail | null>('GET', '/api/polls/' + encodeURIComponent(id)),
-    saveAnswers: (id: string, answers: DateAnswers, notes: DateNotes = {}, expectedVersion?: string) =>
+    saveAnswers: (id: string, answers: DateAnswers, notes: DateNotes | undefined, expectedVersion?: string) =>
       request<PollDetail>('POST', '/api/polls/' + encodeURIComponent(id) + '/answers', { answers, notes, expectedVersion }),
     edit: (id: string, input: EditPollInput, expectedVersion?: string) =>
       request<PollDetail>('POST', '/api/polls/' + encodeURIComponent(id) + '/edit', { ...input, expectedVersion }),

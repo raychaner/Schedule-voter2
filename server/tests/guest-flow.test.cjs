@@ -71,10 +71,20 @@ test('remote API uses private guest sessions and counts only members with submit
   assert.deepEqual(await request('/profile', { token: guest }), guestProfile)
 
   const date = '2030-02-11'
-  const poll = await request('/polls', { token: owner, body: { title: '虚构验收活动', candidateDates: [date] } })
+  const poll = await request('/polls', { token: owner, body: { title: '虚构验收活动', note: '禁用后提交的说明', candidateDates: [date] } })
+  const pollRow = rows.polls.find(row => row.id === poll.id)
+  assert.equal(pollRow.note, '')
+  pollRow.note = '历史活动说明'
   const detailPath = '/polls/' + poll.id
   const ownerDetail = await request(detailPath, { token: owner })
   assert.equal(ownerDetail.submittedCount, 0)
+  assert.equal(ownerDetail.note, '')
+  const edited = await request(detailPath + '/edit', {
+    token: owner,
+    body: { title: '虚构验收活动', note: '禁用后编辑的说明', addedDates: [], expectedVersion: ownerDetail.editVersion },
+  })
+  assert.equal(edited.note, '')
+  assert.equal(pollRow.note, '历史活动说明')
   await request(detailPath + '/answers', { token: owner, body: { answers: { [date]: 'free' }, expectedVersion: ownerDetail.answerVersion } })
 
   assert.deepEqual(await request('/polls', { token: guest }), [])
@@ -115,12 +125,23 @@ test('remote API uses private guest sessions and counts only members with submit
   assert.equal(submitted.submittedCount, 2)
   assert.equal(submitted.previews[0].totalCount, 2)
   assert.equal(submitted.allFreeDays, 1)
+  const submittedRow = rows.poll_members.find(row => row.member_id === guestProfile.id)
+  assert.deepEqual(submittedRow.notes, {})
+  submittedRow.notes = { [date]: '历史逐日备注' }
   await save({}, notesOnly.answerVersion, 409)
   const rejoined = await request('/polls/join-detail', { token: guest, body: { code: poll.code } })
   assert.equal(rejoined.submittedCount, 2)
   assert.deepEqual(rejoined.members.find(member => member.isMe).answers, { [date]: 'free' })
-  assert.equal((await save({}, submitted.answerVersion)).submittedCount, 1)
-  const submittedRow = rows.poll_members.find(row => row.member_id === guestProfile.id)
+  assert.equal(rejoined.members.find(member => member.isMe).notes, undefined)
+  const cleared = await request(detailPath + '/answers', {
+    token: guest, body: { answers: {}, expectedVersion: submitted.answerVersion },
+  })
+  assert.equal(cleared.submittedCount, 1)
+  assert.deepEqual(submittedRow.notes, { [date]: '历史逐日备注' })
+  await request(detailPath + '/answers', {
+    token: guest, body: { answers: {}, notes: {}, expectedVersion: cleared.answerVersion },
+  })
+  assert.deepEqual(submittedRow.notes, {})
   assert.ok(Number.isFinite(Date.parse(submittedRow.answer_saved_at)))
   const savedAt = submittedRow.answer_saved_at
   await request('/profile/rename', { token: guest, body: { nickname: '改名后的访客' } })

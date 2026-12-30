@@ -12,7 +12,6 @@ const demo = 'demo-284910'
 const viewport = { width: 390, height: 884 }
 const vote = page => page.locator('.footer-primary:visible')
 const cell = (page, date) => date ? page.locator('#date-' + date) : page.locator('.date-cell')
-const note = page => page.locator('.date-note-input textarea')
 const snapshot = page => page.evaluate(storageKey => JSON.parse(localStorage.getItem(storageKey)).data, key)
 const owner = (data, id) => data.polls.find(poll => poll.id === id).members.find(member => member.id === data.identity.id)
 
@@ -57,11 +56,6 @@ async function enterVote(page) {
   await page.locator('.bottom-vote').waitFor()
 }
 
-async function outsideNote(page) {
-  await page.mouse.click(9, 108)
-  await note(page).waitFor({ state: 'hidden' })
-}
-
 test('H5 stale and near-simultaneous saves preserve the winner, draft and other polls', async t => {
   const ctx = await openContext(t)
   const a = await ctx.newPage()
@@ -73,9 +67,6 @@ test('H5 stale and near-simultaneous saves preserve the winner, draft and other 
   assert.equal(await a.evaluate(() => window.isSecureContext && !!navigator.locks), true)
   const dates = (await snapshot(a)).polls.find(poll => poll.id === id).candidateDates
   await cell(a, dates[0]).click()
-  await a.locator('.note-chip-pen').click()
-  await note(a).fill('第一标签页备注')
-  await outsideNote(a)
   await vote(a).click()
   await a.locator('.recommendation').waitFor()
   await cell(b, dates[1]).click()
@@ -89,14 +80,14 @@ test('H5 stale and near-simultaneous saves preserve the winner, draft and other 
   await a.reload({ waitUntil: 'domcontentloaded' })
   await a.locator('.bottom-vote:visible').waitFor()
   assert.deepEqual(owner(await snapshot(a), id).answers, { [dates[0]]: 'free' })
-  assert.deepEqual(owner(await snapshot(a), id).notes, { [dates[0]]: '第一标签页备注' })
+  assert.deepEqual(owner(await snapshot(a), id).notes, {})
   await b.locator('.back-button:visible').click()
   await b.locator('.stay-button').click()
   await conflict.waitFor()
   await b.locator('.back-button:visible').click()
   await b.locator('.discard-button').click()
   await b.locator('.recommendation').waitFor()
-  assert.match(await b.locator('.date-detail').first().innerText(), /第一标签页备注/)
+  assert.match(await cell(b, dates[0]).innerText(), /1\/1/)
 
   await enterVote(b)
   await cell(a, dates[0]).click()
@@ -113,7 +104,7 @@ test('H5 stale and near-simultaneous saves preserve the winner, draft and other 
   assert.notEqual(...created)
   const data = await snapshot(a)
   assert.deepEqual(data.polls.filter(poll => created.includes(poll.id)).map(poll => poll.title).sort(), ['同时新建乙', '同时新建甲'])
-  assert.deepEqual(owner(data, id).notes, { [dates[0]]: '第一标签页备注' })
+  assert.deepEqual(owner(data, id).notes, {})
 
   // Verify the no-Web-Locks branch never writes an existing snapshot.
   await b.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
@@ -135,58 +126,16 @@ test('H5 stale and near-simultaneous saves preserve the winner, draft and other 
   t.diagnostic('same-context staggered overwrite blocked, simultaneous conflict, two simultaneous creations, and unsupported-lock write rejected')
 })
 
-test('H5 touch hold with browser-generated events, mouse hold, note deletion and quota retry', async t => {
+test('H5 touch voting has no note editor and recovers from storage quota errors', async t => {
   const ctx = await openContext(t, { hasTouch: true, isMobile: true })
   const page = await ctx.newPage()
   await openPoll(page, demo)
   await enterVote(page)
-  const cdp = await ctx.newCDPSession(page)
-
-  async function point(date) {
-    const target = cell(page, date)
-    await target.scrollIntoViewIfNeeded()
-    const {x, y, width, height} = await target.boundingBox()
-    return { x: x + width / 2, y: y + height / 2 }
-  }
-
-  for (const date of ['2026-12-31', '2027-01-01', '2027-01-08', '2027-01-10']) {
-    const pos = await point(date)
-    const initial = (await cell(page, date).getAttribute('class')).match(/status-\w+/)[0]
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pos] })
-    await page.waitForTimeout(720)
-    assert.equal(await note(page).count(), 0)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    await note(page).waitFor()
-    await page.waitForTimeout(350)
-    assert.equal(await note(page).isVisible(), true)
-    assert.notEqual(await page.evaluate(() => document.activeElement.tagName), 'TEXTAREA')
-    assert.equal((await cell(page, date).getAttribute('class')).match(/status-\w+/)[0], initial)
-    await note(page).fill('触屏暂存')
-    await page.touchscreen.tap(9, 108)
-    await note(page).waitFor({ state: 'hidden' })
-  }
-
-  const first = '2026-12-31'
-  const initial = await cell(page, first).innerText()
-  let pos = await point(first)
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pos] })
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: pos.x, y: pos.y - 55 }] })
-  await page.waitForTimeout(720)
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  assert.equal(await note(page).count(), 0)
-  assert.equal(await cell(page, first).innerText(), initial)
-  pos = await point(first)
-  await page.touchscreen.tap(pos.x, pos.y)
-  assert.notEqual(await cell(page, first).innerText(), initial)
-  pos = await point(first)
-  await page.mouse.move(pos.x, pos.y)
-  await page.mouse.down()
-  await page.waitForTimeout(480)
-  await page.mouse.up()
-  await note(page).waitFor()
-  assert.equal(await note(page).inputValue(), '触屏暂存')
-  await note(page).fill('')
-  await outsideNote(page)
+  const first = cell(page, '2026-12-31')
+  const initial = await first.innerText()
+  await first.tap()
+  assert.notEqual(await first.innerText(), initial)
+  assert.equal(await page.locator('.note-chip-section').count(), 0)
 
   await page.evaluate(storageKey => {
     const setItem = Storage.prototype.setItem
@@ -208,9 +157,8 @@ test('H5 touch hold with browser-generated events, mouse hold, note deletion and
   await page.evaluate(() => { window.simulateQuota = false })
   await vote(page).click()
   await page.locator('.recommendation').waitFor()
-  assert.equal(owner(await snapshot(page), demo).notes[first], undefined)
-  assert.equal(owner(await snapshot(page), demo).notes['2027-01-08'], '触屏暂存')
-  t.diagnostic('CDP touchStart/touchEnd at four cells, touchMove scroll cancellation, short tap, mouse hold, pen, quota failure, busy and recovered styles')
+  assert.deepEqual(owner(await snapshot(page), demo).notes, {})
+  assert.ok(owner(await snapshot(page), demo).answers['2026-12-31'])
 })
 
 test('H5 sizing, navigation, cross-year copy and month tabs', async t => {
@@ -307,14 +255,8 @@ test('H5 sizing, navigation, cross-year copy and month tabs', async t => {
   assert.match(await page.locator('.date-popover-card').innerText(), /2038年/)
   await page.mouse.click(9, 108)
   await enterVote(page)
-  const target = cell(page, '2038-01-01')
-  await target.scrollIntoViewIfNeeded()
-  const b = await target.boundingBox()
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
-  await page.mouse.down()
-  await page.waitForTimeout(460)
-  await page.mouse.up()
-  assert.match(await page.locator('.note-popover-card').innerText(), /2038年/)
+  assert.equal(await cell(page, '2038-01-01').count(), 1)
+  assert.equal(await page.locator('.note-chip-section').count(), 0)
 
   const systemBack = await ctx.newPage()
   await systemBack.goto(base)
@@ -324,7 +266,7 @@ test('H5 sizing, navigation, cross-year copy and month tabs', async t => {
   await systemBack.locator('.poll-card:visible').first().waitFor()
 })
 
-test('H5 new form fits its card, then joins, restores a note and appends a date', async t => {
+test('H5 new form fits its card, then joins, restores a vote and appends a date', async t => {
   const ctx = await openContext(t, { hasTouch: true, isMobile: true })
   const page = await ctx.newPage()
   await prepareCreate(page, '端到端虚构活动')
@@ -336,7 +278,7 @@ test('H5 new form fits its card, then joins, restores a note and appends a date'
       const left = bounds.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)
       const right = bounds.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight)
       const inputs = Array.from(card.querySelectorAll('.form-input'))
-      return inputs.length === 2 && inputs.every(input => {
+      return inputs.length === 1 && inputs.every(input => {
         const outer = input.getBoundingClientRect()
         const style = getComputedStyle(input)
         return Math.abs(outer.left - left) < 1 && Math.abs(outer.right - right) < 1 &&
@@ -360,21 +302,17 @@ test('H5 new form fits its card, then joins, restores a note and appends a date'
   await enterVote(page)
   const date = created.candidateDates[0]
   await cell(page, date).tap()
-  await page.locator('.note-chip-pen').click()
-  await note(page).fill('端到端日期备注')
-  await outsideNote(page)
   await page.locator('.back-button:visible').click()
   await page.getByText('保存并返回', { exact: true }).click()
   await page.locator('.recommendation').waitFor()
   await page.locator('.back-button:visible').click()
   await page.locator('.poll-card:visible').filter({ hasText: created.code }).click()
-  await page.getByText(/端到端日期备注/).first().waitFor()
+  await page.locator('.recommendation').waitFor()
   assert.match(page.url(), new RegExp(id))
 
   await page.locator('.edit-action:visible').click()
   const editor = page.locator('.edit-modal')
   await editor.locator('.form-input input').first().fill('端到端已修改')
-  await editor.locator('.form-input input').nth(1).fill('活动备注')
   await editor.locator('.day.locked').first().click()
   assert.equal(await editor.locator('.day.locked').count(), 2)
   await editor.locator('.day:not(.locked)').first().click()
@@ -388,12 +326,12 @@ test('H5 new form fits its card, then joins, restores a note and appends a date'
   const data = await snapshot(page)
   const updated = data.polls.find(poll => poll.id === id)
   assert.equal(updated.title, '端到端已修改')
-  assert.equal(updated.note, '活动备注')
+  assert.equal(updated.note, '')
   assert.equal(updated.candidateDates.length, 3)
   assert.equal(updated.members.length, 1)
   assert.deepEqual(owner(data, id).answers, { [date]: 'free' })
-  assert.deepEqual(owner(data, id).notes, { [date]: '端到端日期备注' })
-  t.diagnostic('creates and joins by code, keeps one member, saves via return choices, reopens the note, changes activity metadata and adds a date')
+  assert.deepEqual(owner(data, id).notes, {})
+  t.diagnostic('creates and joins by code, keeps one member, saves via return choices, reopens the vote, changes activity metadata and adds a date')
 })
 
 test('H5 date popup moves with touch scrolling from inside and outside it', async t => {

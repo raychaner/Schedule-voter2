@@ -211,7 +211,7 @@ test('conditional writes preserve the latest complete answer across repository i
   await repo.saveAnswers(first.id, { [date]: 'free' }, { [date]: 'changed note only' }, latest.answerVersion)
   await assert.rejects(other.saveAnswers(first.id, {}, {}, latest.answerVersion), PollConflictError)
   await saveCurrent(repo, first.id, { [date]: 'free' })
-  assert.deepEqual(ownNotes(await other.getDetail(first.id)), {})
+  assert.deepEqual(ownNotes(await other.getDetail(first.id)), { [date]: 'changed note only' })
   await saveCurrent(other, first.id, {})
   assert.deepEqual(ownAnswers(await repo.getDetail(first.id)), {})
 })

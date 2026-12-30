@@ -28,7 +28,7 @@ export interface DateSummary {
   busy: number
   unanswered: number
   total: number
-  rows: { status: AggregateStatus; label: string; count: number; people: { id: string; name: string; avatarRevision?: string; note?: string }[] }[]
+  rows: { status: AggregateStatus; label: string; count: number; people: { id: string; name: string; avatarRevision?: string }[] }[]
 }
 
 export function nextAnswer(current?: AnswerStatus): AnswerStatus {
@@ -64,7 +64,7 @@ export function summarizeDates(poll: PollDetail, policy: SummaryPolicy = preview
     const badge = status === 'busy' ? `${busy}人不行` : status === 'tentative' ? `${tentative}人待定` : status === 'free' ? `全员有空 ${free}/${total}` : total ? `${unanswered}人未回答` : '暂无标注'
     const rows = (['free', 'tentative', 'busy', 'unanswered'] as const).filter(group => groups[group].length > 0).map(group => ({
       status: group, label: statusLabel[group], count: groups[group].length,
-      people: policy.showMemberAnswers ? groups[group].map(({ id, name, avatarRevision, notes }) => ({ id, name, avatarRevision, note: notes?.[key] })) : [],
+      people: policy.showMemberAnswers ? groups[group].map(({ id, name, avatarRevision }) => ({ id, name, avatarRevision })) : [],
     }))
     return { key, label: formatDateChip(key, showYear), tag: poll.dateTags[key] ?? '', status, badge, free, tentative, busy, unanswered, total, rows }
   })
@@ -85,7 +85,7 @@ export function getRecommendations(dates: DateSummary[], policy: SummaryPolicy =
   return { kind: 'none' as const, dates: [] as DateSummary[] }
 }
 
-export function resultMonths(poll: PollDetail, summaries: DateSummary[], mode: ResultMode, draft: DateAnswers, notes: DateNotes = {}) {
+export function resultMonths(poll: PollDetail, summaries: DateSummary[], mode: ResultMode, draft: DateAnswers) {
   const groups = new Map<string, DateSummary>()
   for (const summary of summaries) groups.set(summary.key, summary)
   const months = [...new Set(poll.candidateDates.map(key => key.slice(0, 7)))].sort()
@@ -100,7 +100,7 @@ export function resultMonths(poll: PollDetail, summaries: DateSummary[], mode: R
     return { key, title: `${year}年${month}月`, count: candidateDates.length, cells: calendar.slice(start, end).map(cell => {
       const summary = groups.get(cell.key)
       const status = mode === 'vote' ? draft[cell.key] ?? 'unanswered' : summary?.status ?? 'unanswered'
-      return { ...cell, candidate: !!summary, status, hasNote: mode === 'vote' && !!notes[cell.key], subLabel: summary ? mode === 'vote' ? (status === 'unanswered' ? '未标' : statusLabel[status]) : `${summary.free}/${summary.total}` : '' }
+      return { ...cell, candidate: !!summary, status, subLabel: summary ? mode === 'vote' ? (status === 'unanswered' ? '未标' : statusLabel[status]) : `${summary.free}/${summary.total}` : '' }
     }) }
   })
 }

@@ -22,7 +22,6 @@
 .schedule-page.create-page .topic-list { display: inline-flex; gap: 8px; padding-bottom: 8px; white-space: nowrap; }
 .schedule-page.create-page .topic-chip, .schedule-page.create-page .shortcut { border: 1px solid var(--outline); border-radius: 999px; background: white; font-weight: 500; font-size: 23px; line-height: 1.4; padding: 7px 15px; white-space: nowrap; }
 .schedule-page.create-page .pressed { opacity: .75; }
-.schedule-page.create-page .note-field { border-top: 1px solid rgba(188,201,198,.4); padding-top: 8px; }
 .schedule-page.create-page .card-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; }
 .schedule-page.create-page .card-heading-text { display: flex; flex-direction: column; gap: 3px; }
 .schedule-page.create-page .card-title { font-size: 34px; font-weight: 600; line-height: 1.45; }

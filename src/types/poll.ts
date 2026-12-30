@@ -49,7 +49,7 @@ export interface PollListItem {
 
 export interface CreatePollInput {
   title: string
-  note: string
+  note?: string
   candidateDates: string[]
 }
 
@@ -65,7 +65,7 @@ export interface PollDetail extends PollListItem {
 
 export interface EditPollInput {
   title: string
-  note: string
+  note?: string
   addedDates: string[]
 }
 

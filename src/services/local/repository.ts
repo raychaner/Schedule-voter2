@@ -206,14 +206,14 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
         id = 'local-' + (++s.sequence)
       } while (s.polls.some(p => p.id === id))
       const p: StoredPoll = {
-        id, code, title: input.title.trim(), note: input.note.trim(), ownerId: s.identity.id, isDemo: false,
+        id, code, title: input.title.trim(), note: input.note?.trim() ?? '', ownerId: s.identity.id, isDemo: false,
         candidateDates: [...new Set(input.candidateDates)].sort(), dateTags: {}, members: [memberFor(s.identity)],
       }
       s.polls.unshift(p)
       commit(s)
       return listItem(p, s.identity)
     }),
-    saveAnswers: (id, answers, notes = {}, expectedVersion) => write(s => {
+    saveAnswers: (id, answers, notes, expectedVersion) => write(s => {
       const p = requirePoll(s, id)
       const index = p.members.findIndex(m => m.id === s.identity.id)
       if (answerVersion(s.identity, p.members[index]) !== expectedVersion) throw new PollConflictError()
@@ -222,7 +222,7 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
         if (!allowed.has(key) || !statuses.includes(status)) throw new Error('日期或标注状态无效')
         clean[key] = status
       }
-      for (const [key, note] of Object.entries(notes)) {
+      for (const [key, note] of Object.entries(notes ?? p.members[index]?.notes ?? {})) {
         if (!allowed.has(key) || typeof note !== 'string' || note.length > DATE_NOTE_LIMIT) throw new Error('日期或备注无效')
         if (note.trim()) cleanNotes[key] = note.trim()
       }
@@ -240,7 +240,9 @@ export function createLocalRepository(storage: LocalStorage): PollRepository & I
       const candidateDates = [...new Set([...p.candidateDates, ...input.addedDates])].sort()
       const error = validateCreatePoll({ ...input, candidateDates })
       if (error) throw new Error(error)
-      p.title = input.title.trim(); p.note = input.note.trim(); p.candidateDates = candidateDates
+      p.title = input.title.trim()
+      if (input.note !== undefined) p.note = input.note.trim()
+      p.candidateDates = candidateDates
       commit(s)
       return detail(p, s.identity)
     }),

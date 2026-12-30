@@ -7,8 +7,6 @@ import { prepareAvatar } from './poll-avatar'
 import {
   CreatePollInput,
   DateAnswers,
-  DateNotes,
-  DATE_NOTE_LIMIT,
   EditPollInput,
   PollDetail,
   PollListItem,
@@ -240,7 +238,6 @@ export class PollsService {
     const rows = [...memberRows].sort((a, b) => (a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at.localeCompare(b.created_at)))
     const myRow = rows.find(m => m.member_id === identity.id)
     const members: PollMember[] = rows.map(m => {
-      const notes = (m.notes ?? {}) as DateNotes
       const avatarRevision = avatars?.get(m.member_id)
       return {
         id: m.id,
@@ -248,7 +245,6 @@ export class PollsService {
         isMe: m.member_id === identity.id,
         submitted: Object.keys(m.answers ?? {}).length > 0,
         answers: { ...(m.answers ?? {}) },
-        ...(Object.keys(notes).length ? { notes: { ...notes } } : {}),
         ...(avatarRevision ? { avatarRevision } : {}),
       }
     })
@@ -260,7 +256,7 @@ export class PollsService {
       id: p.id,
       code: p.code,
       title: p.title,
-      note: p.note,
+      note: '',
       isDemo: !!p.is_demo,
       creator: p.owner_id === identity.id ? '我' : (owner?.nickname ?? ''),
       ...(owner && ownerAvatar ? { creatorAvatar: { memberId: owner.id, revision: ownerAvatar } } : {}),
@@ -420,7 +416,7 @@ export class PollsService {
         id: randomUUID(),
         code,
         title: input.title.trim(),
-        note: (input.note ?? '').trim(),
+        note: '',
         owner_id: identity.id,
         is_demo: false,
         candidate_dates: [...new Set(input.candidateDates)].sort(),
@@ -452,10 +448,9 @@ export class PollsService {
     return this.toListItem(pollRow, await this.fetchMemberRowsByPollIds([pollRow.id]), identity)
   }
 
-  private validateCreateInput(input: { title?: unknown; note?: unknown }, candidateDates: unknown): string | null {
+  private validateCreateInput(input: { title?: unknown }, candidateDates: unknown): string | null {
     if (typeof input.title !== 'string' || !input.title.trim()) return '主题不能为空'
     if (input.title.length > 32) return '主题最多 32 个字符'
-    if (input.note !== undefined && (typeof input.note !== 'string' || input.note.trim().length > 60)) return '补充说明最多 60 个字符'
     if (!Array.isArray(candidateDates) || !candidateDates.length || !candidateDates.every(d => typeof d === 'string' && isDateKey(d))) {
       return '候选日期无效'
     }
@@ -486,21 +481,15 @@ export class PollsService {
       clean[key] = status as DateAnswers[string]
     }
 
-    const rawNotes = notes === undefined ? {} : notes
-    if (!isRecord(rawNotes)) throw new BadRequestException('日期或备注无效')
-    const cleanNotes: DateNotes = {}
-    for (const [key, note] of Object.entries(rawNotes)) {
-      if (!allowed.has(key) || typeof note !== 'string' || note.length > DATE_NOTE_LIMIT) {
-        throw new BadRequestException('日期或备注无效')
-      }
-      if (note.trim()) cleanNotes[key] = note.trim()
-    }
+    // An explicit empty answer and notes object is the existing remove-answer request.
+    // Status edits omit notes so historical notes can stay in storage.
+    const removingAnswer = !Object.keys(clean).length && isRecord(notes) && !Object.keys(notes).length
 
     const savedAt = new Date().toISOString()
     const updated = await this.run(this.client().from('poll_members')
       .update({
         answers: clean,
-        notes: cleanNotes,
+        ...(removingAnswer ? { notes: {} } : {}),
         answer_version: currentRow.answer_version + 1,
         answer_saved_at: savedAt,
         updated_at: savedAt,
@@ -530,7 +519,6 @@ export class PollsService {
         .from('polls')
         .update({
           title: input.title.trim(),
-          note: (input.note ?? '').trim(),
           candidate_dates: candidateDates,
           edit_version: p.edit_version + 1,
           updated_at: new Date().toISOString(),
