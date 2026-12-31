@@ -28,3 +28,18 @@ test('Windows Taro wrapper resolves the local CLI and preserves literal argument
   assert.equal(result.status, 17, result.stderr)
   assert.deepEqual(JSON.parse(result.stdout), { cwd: root, args: ['build', '--type', 'tt', '--preview', ...args] })
 })
+
+const { resolveBuildSettings } = require('../config/build-settings.cjs')
+test('all builds default to remote; demo must be selected explicitly', () => {
+  assert.deepEqual(resolveBuildSettings({ TARO_ENV: 'weapp', PROJECT_DOMAIN: 'https://example.invalid/' }), { mode: 'remote', domain: 'https://example.invalid' })
+  assert.deepEqual(resolveBuildSettings({ TARO_ENV: 'tt', COZE_PROJECT_DOMAIN_DEFAULT: 'https://example.invalid' }), { mode: 'remote', domain: 'https://example.invalid' })
+  assert.deepEqual(resolveBuildSettings({ TARO_ENV: 'h5' }), { mode: 'remote', domain: '' })
+  assert.deepEqual(resolveBuildSettings({ TARO_ENV: 'weapp', TARO_APP_DATA_MODE: 'local' }), { mode: 'local', domain: '' })
+  for (const invalid of ['', 'demo', 'REMOTE']) assert.throws(() => resolveBuildSettings({ TARO_APP_DATA_MODE: invalid }), /TARO_APP_DATA_MODE/)
+})
+test('remote mini-program build fails closed when backend origin is missing or invalid', () => {
+  for (const domain of ['', 'http://example.invalid', 'https://example.invalid/api', 'https://example.invalid/?x=1', 'https://name:pass@example.invalid']) {
+    assert.throws(() => resolveBuildSettings({ TARO_ENV: 'weapp', PROJECT_DOMAIN: domain }), /HTTPS backend origin/)
+  }
+  assert.throws(() => resolveBuildSettings({ TARO_ENV: 'tt' }), /HTTPS backend origin/)
+})

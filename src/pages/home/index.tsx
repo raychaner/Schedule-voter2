@@ -37,7 +37,6 @@ export default function HomePage() {
   const [joinError, setJoinError] = useState("")
   const [joining, setJoining] = useState(false)
   const joinLock = useRef(false)
-  const [demoSignedIn, setDemoSignedIn] = useState(false)
   const [wechatSignedIn, setWechatSignedIn] = useState(cachedHome?.profile.wechatLinked === true)
   const [avatarRevision, setAvatarRevision] = useState<string | null>(cachedHome?.profile.avatarRevision ?? null)
   const [savingAvatar, setSavingAvatar] = useState(false)
@@ -54,7 +53,7 @@ export default function HomePage() {
   const canChooseAvatar = canSetAvatar && Taro.canIUse("button.open-type.chooseAvatar")
   const canFillWechatNickname = canLogin && wechatSignedIn && Taro.canIUse("input.type.nickname")
   const avatarPath = wechatSignedIn && avatarRevision ? `/api/profile/avatar?v=${encodeURIComponent(avatarRevision)}` : ""
-  const signedIn = wechatSignedIn || demoSignedIn
+  const signedIn = wechatSignedIn
   const [nicknameOpen, setNicknameOpen] = useState(false)
   const [nicknameDraft, setNicknameDraft] = useState("")
   const [nicknameError, setNicknameError] = useState("")
@@ -76,6 +75,7 @@ export default function HomePage() {
       setHasSnapshot(true)
       showProfileSession(profile.wechatLinked === true, profile.avatarRevision)
       if (!renameLock.current) setNickname(profile.nickname)
+      return profile
     } catch {
       if (request === listRequest.current) setLoadError(true)
     } finally { if (request === listRequest.current) setLoading(false) }
@@ -86,7 +86,7 @@ export default function HomePage() {
   }
   function clearHome() {
     setHasSnapshot(false); setItems([])
-    setWechatSignedIn(false); setAvatarRevision(null); setNickname("临时访客")
+    setWechatSignedIn(false); setAvatarRevision(null); setNickname("临时访客"); setSetupOpen(false)
   }
   useDidShow(() => { void reloadPolls() })
   async function openPoll(id: string) {
@@ -116,7 +116,7 @@ export default function HomePage() {
     setPolicy("privacy")
   }
   function startLogin() {
-    if (sessionLock.current) return
+    if (!canLogin || sessionLock.current) return
     if (!acceptedTerms) {
       setLoginError(""); setAgreementOpen(true)
       return
@@ -124,27 +124,31 @@ export default function HomePage() {
     continueLogin()
   }
   function acceptLoginAgreement() {
-    if (!agreementOpen || sessionLock.current) return
+    if (!canLogin || !agreementOpen || sessionLock.current) return
     setAcceptedTerms(true); setAgreementOpen(false)
     continueLogin()
   }
   function continueLogin() {
     if (canLogin) void loginWechat()
-    else setDemoSignedIn(true)
   }
   async function loginWechat() {
-    if (!canLogin || !identity.linkWechat || sessionLock.current || renameLock.current) return
+    if (!canLogin || sessionLock.current || renameLock.current) return
     const link = identity.linkWechat
+    if (!link) { setLoginError("微信登录服务暂不可用"); return }
     sessionLock.current = true; setChangingSession(true); setLoginError("")
     try {
       await requireWechatPrivacy()
-      const result = await link((await Taro.login()).code)
+      const { code } = await Taro.login()
+      if (typeof code !== "string" || !code.trim()) throw new Error("未获取微信登录凭证，请重试")
+      const result = await link(code)
+      if (result.status !== "linked" || result.profile?.wechatLinked !== true) throw new Error("微信身份验证未完成，请重试")
       ++listRequest.current
       clearHome()
       showProfileSession(true, result.profile.avatarRevision); setNickname(result.profile.nickname)
       if (result.conflictCount > 0) await reviewWechatMerge(result.conflictCount)
-      if (result.firstLogin) setSetupOpen(true)
-      await reloadPolls()
+      const refreshed = await reloadPolls()
+      if (refreshed?.wechatLinked && (result.firstLogin || !refreshed.avatarRevision || refreshed.nickname === "临时访客")) setSetupOpen(true)
+      else if (!refreshed && result.firstLogin) setSetupOpen(true)
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : "微信登录失败，请重试")
     } finally { sessionLock.current = false; setChangingSession(false) }
@@ -246,12 +250,12 @@ export default function HomePage() {
         {hasSnapshot && refreshStatus}
         <View className="identity"><ProfileAvatar name={nickname} path={avatarPath} className="avatar" size={108} fallbackIcon={signedIn ? personTeal : personMuted} />
           <View className="identity-text">
-            <View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : signedIn ? "已登录" : "游客模式"}</Text></View>
+            <View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : "游客模式"}</Text></View>
             {wechatSignedIn && <Text className="hero-copy">在其他设备登录同一微信可找回记录</Text>}
             {!signedIn && <Text className="hero-copy">游客也可发起、加入与标注</Text>}
           </View>
         </View>
-        {!signedIn && (canLogin || dataMode === "local-demo") && <View className="profile-login">
+        {!signedIn && canLogin && <View className="profile-login">
           <ScheduleButton className="primary-button login-button" disabled={changingSession} onClick={startLogin}><Image className="icon" src={chat} mode="aspectFit" />{changingSession ? "登录中…" : "微信一键登录"}</ScheduleButton>
           <View className="login-consent">
             <CheckboxGroup className="login-agreement" onChange={event => { setAcceptedTerms(event.detail.value.includes("accepted")); setLoginError("") }}>
@@ -275,7 +279,6 @@ export default function HomePage() {
         <View className="profile-row policy-links"><Text className="policy-link" aria-role="button" onClick={() => setPolicy("terms")}>用户协议</Text><Text className="policy-link" aria-role="button" onClick={() => { void showPrivacyPolicy() }}>隐私政策</Text></View>
         <View aria-role="button" className="profile-row" hoverClass="pressed" onClick={() => { void Taro.showModal({ title: "哪天有空统计表", content: dataMode === "remote" ? "v1.0 · 轻量日程投票\n当前记录保存在云端数据库，凭 6 位编号邀请好友一起标注。同一统计表的成员可互相查看昵称与逐日标注，请避免填写敏感个人信息。" : "v1.0 · 轻量日程投票\n当前记录仅存于本机，清除小程序缓存可能导致历史记录丢失。尚未连接真实数据库。", showCancel: false }) }}><Image className="icon" src={info} mode="aspectFit" /><Text className="row-name">关于哪天有空统计表</Text><Text className="row-value mono">v1.0</Text><Image className="icon icon-small" src={chevron} mode="aspectFit" /></View>
       </View>
-      {demoSignedIn && <ScheduleButton className="secondary-button logout" onClick={() => { setDemoSignedIn(false); setAcceptedTerms(false); void Taro.showToast({ title: "已退出登录", icon: "none" }) }}>退出登录</ScheduleButton>}
       {wechatSignedIn && <ScheduleButton className="secondary-button logout" disabled={changingSession || savingAvatar} onClick={() => { void logoutWechat() }}>退出微信登录</ScheduleButton>}
     </View>}
     <View className="tab-bar">

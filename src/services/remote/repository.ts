@@ -148,6 +148,7 @@ export function createRemoteRepository(): PollRepository & IdentityRepository & 
     updateAvatar: image => request<{ avatarRevision: string | null }>('POST', '/api/profile/avatar', { image }),
     async linkWechat(code) {
       const result = await request<WechatLoginResult & { token?: string }>('POST', '/api/profile/wechat', { code })
+      if (result?.status !== 'linked' || result.profile?.wechatLinked !== true) throw new Error('微信身份验证未完成，请重试')
       if (typeof result.token !== 'string' || !GUEST_TOKEN_PATTERN.test(result.token)) throw new Error('登录会话无效，请重试')
       rememberToken(result.token)
       return { status: 'linked', profile: result.profile, firstLogin: result.firstLogin === true, conflictCount: result.conflictCount }

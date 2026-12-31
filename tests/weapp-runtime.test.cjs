@@ -201,3 +201,52 @@ test('weapp expired session clears the cached snapshot', async () => {
   assert.equal(expiredCallback, true, 'the session expiry callback must fire')
   assert.equal(services.home.getCachedHome(), undefined, 'an expired session must drop the cached snapshot')
 })
+
+test('published WeChat app refuses a local demo build, with no local snapshot writes', async () => {
+  const t = freshTaro()
+  taro = t.taro
+  globalThis.TARO_APP_DATA_MODE = 'local'
+  try {
+    for (const version of ['release', 'unknown', 'develop', 'trial']) {
+      taro.getAccountInfoSync = () => ({ miniProgram: { envVersion: version } })
+      delete require.cache[taroPath]
+      const services = require(taroPath)
+      const blocked = version === 'release' || version === 'unknown'
+      assert.equal(services.releaseDemoBlocked, blocked)
+      assert.equal(services.dataMode, blocked ? 'remote' : 'local-demo')
+      assert.equal(t.storage['schedule-voter2.local.v1'], undefined)
+    }
+    taro.getAccountInfoSync = () => { throw Error('unavailable') }
+    delete require.cache[taroPath]
+    assert.equal(require(taroPath).releaseDemoBlocked, true)
+  } finally {
+    globalThis.TARO_APP_DATA_MODE = 'remote'
+    delete require.cache[taroPath]
+  }
+})
+
+test('remote link stores a new session only after verified WeChat binding', async () => {
+  const t = freshTaro()
+  taro = t.taro
+  calls = []
+  const guest = 'a'.repeat(64), linked = 'b'.repeat(64)
+  const key = 'schedule-voter2.guest-token.v1'
+  t.storage[key] = guest
+  // Ensure both the repository selector and its session module are fresh.
+  delete require.cache[require.resolve('../src/services/remote/repository.ts')]
+  const services = loadServices()
+  const profile = { id: 'linked-profile', nickname: '昵称' }
+  const result = { status: 'linked', profile, token: linked, firstLogin: true, conflictCount: 0 }
+  responses = {
+    'POST /api/profile/wechat': { statusCode: 200, data: { status: 'success', data: result } },
+  }
+  await assert.rejects(() => services.identity.linkWechat('fixture-code'), /微信身份验证未完成/)
+  assert.equal(t.storage[key], guest)
+  profile.wechatLinked = true
+  const success = await services.identity.linkWechat('fixture-code')
+  assert.equal(success.profile.wechatLinked, true)
+  assert.equal(t.storage[key], linked)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].header.Authorization, 'Bearer ' + guest)
+  assert.deepEqual(calls[1].data, { code: 'fixture-code' })
+})

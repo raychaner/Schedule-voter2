@@ -120,6 +120,20 @@ test('Taro home loads demo records, validates join code and persists nickname', 
   assert.equal(find(h, 'profile-name').props.children, '测试昵称')
 })
 
+test('local demo never offers fake WeChat login, even on a WeChat device', async () => {
+  const original = taro.getEnv
+  try {
+    for (const platform of ['WEB', 'WEAPP']) {
+      taro.getEnv = () => platform
+      const h = mount(Home)
+      h.onShow(); await tick()
+      walk(h.render(), node => node.props.className?.startsWith('tab ') && node.props.children?.some?.(child => child.props?.children === '我的')).props.onClick()
+      assert.equal(find(h, 'identity-badge').props.children, '游客模式')
+      assert.equal(walk(h.render(), n => n.props.className?.includes('login-button')), undefined)
+    }
+  } finally { taro.getEnv = original }
+})
+
 test('WeChat login requires explicit agreement and opens optional first-login profile setup', async () => {
   const services = require('../src/services/poll.ts')
   const original = { dataMode: services.dataMode, identity: { ...identity }, getHome: home.getHome, taro: { ...taro } }
@@ -142,8 +156,10 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
     taro.chooseMedia = async () => ({ tempFiles: [{ tempFilePath: 'wxfile://album-photo' }] })
     taro.getFileSystemManager = () => fs
     home.getHome = async () => ({ profile: activeProfile, polls: [] })
+    let validLogin = false
     identity.linkWechat = async code => {
       assert.equal(code, 'fixture-wx-code')
+      if (!validLogin) return { status: 'linked', profile: activeProfile, firstLogin: false, conflictCount: 0 }
       activeProfile = profile
       return { status: 'linked', profile, firstLogin: true, conflictCount: 0 }
     }
@@ -188,6 +204,11 @@ test('WeChat login requires explicit agreement and opens optional first-login pr
     click(h, 'primary-button'); await tick()
     click(h, 'agreement-confirm'); await tick()
     assert.deepEqual(flow, ['privacy', 'privacy', 'login'])
+    assert.equal(find(h, 'identity-badge').props.children, '游客模式')
+    assert.match(find(h, 'login-error').props.children, /身份验证未完成/)
+    validLogin = true
+    click(h, 'primary-button'); await tick()
+    assert.deepEqual(flow, ['privacy', 'privacy', 'login', 'privacy', 'login'])
     assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
     assert.equal(find(h, 'profile-name').props.children, '游客昵称')
 
@@ -287,6 +308,7 @@ test('WeChat merge signs in before the choice and keeps the latest answers when 
       closePrompt(); await tick()
       assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
       assert.deepEqual(flow, ['login', 'merged', preference])
+      assert.ok(walk(h.render(), n => n.type?.name === 'ProfileSetup'), 'existing account with incomplete profile gets optional setup')
     }
   } finally {
     services.dataMode = original.dataMode

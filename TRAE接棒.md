@@ -2,6 +2,12 @@
 
 > T4 已通过平台验收，T5 初版已接入扣子平台。游客会话、口令入表、微信分享和登录绑定两批改动统一交接。导入交接消息指定的第二批提交即可获得全部改动。
 
+## 2026-12-31 微信正式版假登录修复（本次交接）
+- 根因：旧 pack 脚本没有设置数据模式，Taro 默认 local；「我的」仍显示微信一键登录并仅切换 `demoSignedIn`，即使是正式发布包也不会请求微信或后端。
+- 统一默认远程、校验小程序 HTTPS 后端 origin、禁止正式版 local、删除模拟登录；真实身份返回校验成功后才显示「微信已登录」，首次及资料不完整的账号可选择补充头像、昵称。
+- **无需数据库迁移，勿清理本机数据或数据库。** 旧演示包的本机统计表不等于云端数据，不会自动上传。
+- TRAE 同步本次源码后核实线上后端 HTTPS 域名与微信 request/downloadFile 合法域名，以及服务端微信凭据。重新打包微信前端并上传审核发布，不是只重启后端。确认首页显示「云端」，登录请求实际到达 `POST /api/profile/wechat`；已同意隐私时可能不再次弹微信隐私窗口，这是正常行为。用另一微信设备核实跨设备数据；验证拒绝授权、无效 code 和后端失败时仍是游客。首次及登录后资料不完整时可补充或跳过。
+
 ## 2026-12-30 备注功能下线
 
 同步本次前端和后端代码，无需数据库迁移。新建和编辑统计表时忽略旧客户端传来的活动备注，详情和摘要的 `note` 兼容字段固定为空。答卷保存忽略新增备注，详情成员行不再返回 `notes`。普通保存保留历史备注，明确发送空答卷和空备注对象时按「移除我的答卷」清除二者。验收时用历史数据确认备注在汇总、逐日详情和日期浮窗均不可见，再验证新建、改主题、追加日期、标注和移除答卷。
@@ -105,8 +111,8 @@
 ### 前端切换与本地/云端隔离
 
 - 注入点：`src/services/poll.ts`。判断 `typeof TARO_APP_DATA_MODE !== 'undefined' && TARO_APP_DATA_MODE === 'remote'`：成立则 `createRemoteRepository()`（`src/services/remote/repository.ts`），否则 `createLocalRepository(deviceStorage)`（`src/services/local/repository.ts`）。
-- `TARO_APP_DATA_MODE` 在 `config/index.ts` 的 `defineConstants` 注入。默认（含 `pnpm test`、`pnpm build:weapp` 不带环境变量时）为 `local`（本地演示仓库，数据键 `schedule-voter2.local.v1`）。
-- 平台 `.cozeproj/scripts/dev_run.sh` 与 `.cozeproj/scripts/deploy_build.sh` 顶部默认 `export TARO_APP_DATA_MODE="${TARO_APP_DATA_MODE:-remote}"`。想在平台预览本地模拟流程时，以 `TARO_APP_DATA_MODE=local coze dev` 重启即可，不需要改代码。
+- `TARO_APP_DATA_MODE` 在 `config/index.ts` 由 `config/build-settings.cjs` 统一注入，所有构建默认 remote；仅显式设置 local 才使用本地演示仓库（数据键 `schedule-voter2.local.v1`），未编译 Node 测试除外。远程微信/TT 打包缺失 HTTPS 后端 origin 时拒绝构建；正式微信版本拒绝使用演示仓库。
+- 平台预览与部署默认 remote，部署明确拒绝 local。只想演示时可以 `TARO_APP_DATA_MODE=local coze dev`，不得上传该演示包。微信正式发布包必须在正确后端域名下重新构建并提交审核。
 - 远程模式页面文案按 `dataMode === 'remote'` 区分：结果页标签「云端记录」、首页计数后缀「· 云端」、分享弹窗「邀请好友填写」。数据库从不写入演示数据（`is_demo` 恒为 `false`），`isDemo` 字段保留用于兼容本地演示仓库。
 
 ### 首页缓存与分享入表
