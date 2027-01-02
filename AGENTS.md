@@ -22,8 +22,9 @@
 ## TRAE 部署与验收
 
 - **只由用户本人在 TRAE 部署菜单点击部署。** Codex 和 TRAE AI 可审查、修改代码、构建、测试、分析日志并列出待核对项。不得通过界面、`coze deploy`、API 或其他自动化发起或重试部署、上传微信包、提审或发布，也不得委托其他 AI 执行。同步 GitHub 代码不代表授权部署。部署可能自动提交微信审核。
+- **Git 同步。** 修改文档或审核代码不包含推送权限。用户要求同步时先核对分支、远端和差异。普通推送被拒时先报告分歧，未经用户明确授权，不得使用 `--force`、`--force-with-lease` 或其他方式改写远端历史。
 - **分开构建。** 本项目的 `build_wechatmini` 与 `image` 并行运行。微信包由前者构建。后端镜像的 `deploy_build.sh` 安装依赖后执行 `pnpm validate`、`pnpm build:server`，检查 `server/dist/main.js`，由 `deploy_run.sh` 在端口 5000 启动。镜像无需前端域名，不要在此执行全量 `pnpm build` 重复打包。
-- **按阶段核对变量。** 分别确认开发预览、小程序构建、镜像构建和服务运行时能获取哪些变量。使用平台 SDK 时核对适用阶段及文档依据，保留服务启动时的 `loadPlatformEnv()`。不要从变量名推断正式域名、写死预览地址或切到 `local` 绕过远程包的 HTTPS 校验。
+- **按阶段核对变量。** 分别确认开发预览、小程序构建、镜像构建和服务运行时能获取哪些变量。使用平台 SDK 时核对适用阶段及文档依据，保留服务启动时的 `loadPlatformEnv()`。不要从变量名推断正式域名、写死预览地址或切到 `local` 绕过远程包的 HTTPS 校验。 排查时只报告必要变量是否存在，不输出环境变量全集、连接串或 SDK 返回值。详见 [平台环境核验](TRAE接棒.md#平台环境核验)。
 - **排查与回归。** 先找失败任务的首个有效报错，对比最近成功部署的提交。构建入口或校验变更后，复验无前端域名时镜像能构建、远程小程序打包会拒绝缺失或非法域名（见 [构建测试](tests/taro-build.test.cjs)）。分开记录本地测试、平台部署、微信提审、审核结果和真机验收。最近成功记录见 [开发进度](开发进度.md)。
 
 ## 后端与数据模式（T5 已接入）
@@ -31,8 +32,8 @@
 - **数据模式开关**：全局编译常量 `TARO_APP_DATA_MODE` 由 `config/index.ts` 统一通过 `config/build-settings.cjs` 注入。所有 Taro 构建入口默认 `remote`（含 pack、微信直接构建、watch）；只有显式设置 `TARO_APP_DATA_MODE=local` 才构建本地演示版。远程微信/TT 构建必须提供有效的 HTTPS 后端 origin（`PROJECT_DOMAIN` 或 `COZE_PROJECT_DOMAIN_DEFAULT`），缺失或非法直接构建失败；部署脚本拒绝 local。运行时微信正式版（或无法验证为开发/体验版）禁止启用本地演示仓库，错误包显示配置错误。已编译的远程模式不读取本地演示快照 `schedule-voter2.local.v1`；本地演示版无微信登录按钮。Node 未编译测试仍默认 local-demo。
 - **前端网络与身份**：远程仓库通过 `src/network.ts` 的 `Network.request` 请求 `/api/...`。应用会话由服务端签发并通过 `Authorization: Bearer` 使用，本机存储键 `schedule-voter2.session.v2:<编码后的后端地址>`，存储不可用时留在会话内存。数据库只存令牌摘要，档案 ID 和公开成员行 ID 与令牌分离。服务端据已验证的会话计算 `isMe`、`createdByMe` 和编辑权限。微信登录走 `wx.login` 与服务端 `code2Session`，`WECHAT_APP_ID`、`WECHAT_APP_SECRET` 由平台服务端变量管理。
 - **后端模块**：NestJS 代码在 `server/src/polls/`，全局前缀 `/api`，契约见 [TRAE 接棒](TRAE接棒.md)。后端独立维护 `polls.types.ts`，不 import 前端 `src/*`。普通 CRUD 使用 Supabase `.from()`；微信绑定和幂等建表分别使用 Supabase RPC `link_poll_wechat` 和 `create_poll_once`。会话无效返回 401；参数错误、非成员提交或非发起人编辑、写目标不存在、版本冲突、口令限流依次为 400、403、404、409、429。通过 ID 查询的摘要与详情限已加入成员，找不到或无访问权限返回 200 且 `data: null`。前端把 409 映射为 `PollConflictError`。
-- **数据库与 RLS**：schema 在 `server/src/storage/database/schema.ts`（`poll_profiles`、`polls`、`poll_members`、`poll_wechat_sessions`，另保留平台 `health_check`；目录内只放 `schema.ts` 和官方 `supabase-client.ts`）。用 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts` 同步表结构，再依次执行 `server/migrations/link-poll-wechat.sql` 和 `server/migrations/create-poll-once.sql`。业务四表保持 RLS 开启且无 policy，绑定、更正和建表函数仅对 `service_role` 开放。Supabase 环境变量由平台官方加载器读取。
-  - **踩坑**：`coze-coding-ai db upgrade` 在本环境未实际写入目标库（四张表与新列均无变化），改为用等价 SQL 同步后再用 `information_schema` 核对。改表结构后务必核对实际列，不要凭命令成功就认为已升级。`server/migrations/link-poll-wechat.sql` 用带 filter 的 `pg` 客户端执行，脚本在 `begin/commit` 内可整体提交。
+- **数据库与 RLS**：schema 在 `server/src/storage/database/schema.ts`（`poll_profiles`、`polls`、`poll_members`、`poll_wechat_sessions`，另保留平台 `health_check`；目录内只放 `schema.ts` 和官方 `supabase-client.ts`）。新环境先同步并核实表结构，再依次执行 `server/migrations/link-poll-wechat.sql` 和 `server/migrations/create-poll-once.sql`。业务四表保持 RLS 开启且无 policy，绑定、更正和建表函数仅对 `service_role` 开放。Supabase 环境变量由平台官方加载器读取。
+  - **先核对目标环境。** [TRAE 集成数据库说明](https://docs.coze.cn/guides_integrate_database)明确区分开发库与生产库。开发环境两个连接入口的表 OID 一致，不能证明线上服务连接同一库。存量环境先只读核对列、索引、函数、执行权限及 RLS，已满足要求的迁移不重复执行。CLI 成功或部署日志中的数据库步骤成功，均不能替代逐项核验。
   - **绑定合并语义**：`link_poll_wechat` 将当前游客档案合并进对应微信账号，迁移成员行和属主，签发新会话并使旧游客会话失效。同表冲突按 `answer_saved_at` 采用最后提交的答卷，同一时间采用微信侧，非冲突内容均保留。退出或关闭提示时默认合并已生效。`resolve_poll_wechat_merge` 允许本次登录会话在 15 分钟内改用一侧的冲突项，使用合并后的答卷版本防止覆盖后续提交。
 
 - **并发与汇总一致性**：远程 `answerVersion`/`editVersion` 是服务端版本字符串，前端只透传或比较相等。数据库用整数列 `answer_version`/`edit_version` 做 CAS 防并发覆盖。已提交成员某天未标计为未回答；服务端校验昵称为 1–20 字符，忽略旧客户端提交的新备注。
@@ -40,11 +41,11 @@
 - **登录同意与首次设置**：「我的」在微信登录按钮下提供默认未勾选的《用户协议》和《隐私政策》复选框与可阅读入口。未勾选时点登录，弹窗提供协议链接与「暂不登录」「同意并登录」，协议正文由用户点链接查看。用户确认同意后先调用 `wx.requirePrivacyAuthorize`，使用微信官方隐私授权，再调用 `wx.login`。首次成功绑定由服务端返回 `firstLogin`，打开可跳过的资料设置；已有账号显式登录后仍缺头像或昵称为「临时访客」时也提示补充。微信登录只有后端返回 linked 且 profile.wechatLinked 为 true 才能显示成功；微信头像或相册上传在用户确认保存后才上传，昵称可用微信原生建议或手填。拒绝微信授权仍可使用游客模式。
 - **登录弹窗内的协议链接打开内置正文**：弹窗里的《用户协议》《隐私政策》都打开小程序内置正文（`policies` 摘要），不跳微信官方隐私指引；关闭正文回到弹窗，勾选与登录态不变。「我的」页的「隐私政策」保留 `wx.openPrivacyContract` 打开后台正式指引的合规入口。
 - **微信登录在 H5 不可用**：`canLogin` 要求 `dataMode === 'remote' && Taro.getEnv() === WEAPP`，H5 预览里没有登录入口，这是设计而非缺陷。微信路径的交互断言依赖 `tests/taro-pages.test.cjs`（用 `ENV_TYPE.WEAPP` 打桩），真机行为需在微信开发者工具或真机复验。
-- **沙箱内无微信开发者工具**：本环境找不到 `wechat-devtools`，微信模拟器复验无法在此完成。微信端行为改用 `tests/weapp-runtime.test.cjs` 以 wx 风格存储与请求层覆盖（含跨域隔离、缓存重启、分享入表、刷新失败重试及会话过期），并在交付时说明需在开发者工具复验的具体步骤。
+- **微信验证环境。** TRAE 沙箱曾找不到微信开发者工具，用户的 Windows 本机已安装，曾因 CLI 服务端口关闭无法自动编译。每次按实际环境确认可用性。工具不可用时用 `tests/weapp-runtime.test.cjs` 验证模拟存储和网络行为，单列尚待模拟器或真机验证的操作。
   - **踩坑**：`src/services/poll.ts` 在模块加载时就按 `TARO_APP_DATA_MODE` 选定仓库，测试里事后赋值 `services.dataMode` 无效；必须先设 `globalThis.TARO_APP_DATA_MODE` 再 require。mock `@tarojs/taro` 需返回 `{ __esModule: true, default: taro }`，否则 `import Taro from` 拿到 undefined。
 
 - **服务启动时补齐平台变量**。本项目曾遇到平台变量未自动进入进程的情况。`server/src/main.ts` 调用 `server/src/platform-env.ts` 的 `loadPlatformEnv()`，微信登录时再次兜底，通过 `coze_workload_identity` 读取项目变量。
-  - **踩坑**：官方 `supabase-client.ts` 的 `loadEnv()` 在 `COZE_SUPABASE_URL` 已存在时会直接 return，因此 `WECHAT_APP_ID` / `WECHAT_APP_SECRET` 与 `COZE_SUPABASE_SERVICE_ROLE_KEY` 都读不到，微信登录会退化成 503。
+  - **加载条件。** `supabase-client.ts` 的 `loadEnv()` 在已经加载过，或 Supabase URL 与匿名密钥均已设置时会提前返回。数据库能连通不代表微信凭据和服务端密钥均已加载。
   - **约定**：`loadPlatformEnv()` 只补齐**未定义**（`undefined`）的键，空字符串视为调用方显式设置（后端测试用它模拟缺凭据），不要改成 falsy 判断。
-  - **验证方式**：带 `Authorization: Bearer` 调 `POST /api/profile/wechat`，若返回 400「微信登录凭证已失效」说明凭据已生效、请求真实到达微信 `code2Session`；返回 503「微信登录暂不可用」说明凭据未注入。
+  - **登录排查。** 按 [微信登录实现](server/src/polls/wechat-login.ts) 核对响应文案。400 可能是本地参数校验或微信返回失效码，503 也可能来自网络或微信上游，不能单凭状态码判断凭据是否注入。详见 [平台环境核验](TRAE接棒.md#平台环境核验)。
 - **T6 提审前合规待办**：MP 后台隐私指引需声明可选登录使用的微信账号标识、用户主动选用的云端头像、昵称、日期标注及历史备注的用途、存储期限和联系方式。配置后端 HTTPS `request` 与 `downloadFile` 合法域名，按实际 AppID `wxaac13a36f4640254` 核对类目、备案及隐私指引生效状态，并用真机验收游客、原生分享、登录和资料填写。

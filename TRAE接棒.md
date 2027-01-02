@@ -2,11 +2,28 @@
 
 > **部署只由用户本人在 TRAE 菜单发起。** AI 不执行或重试部署、上传微信包、提审或发布。2027-01-02 用户已部署 `8eae52b` 并成功提交微信审核。同步文档无需再次部署。最新状态与待核验项见 [开发进度](开发进度.md)，工作边界见 [部署约定](AGENTS.md#trae-部署与验收)。
 
+## 平台环境核验
+
+[TRAE 数据库文档](https://docs.coze.cn/guides_integrate_database)说明开发库与生产库物理隔离，首次部署按开发库表结构创建生产库，后续同步表结构变更。文档未明确承诺同步自定义函数和授权。[环境变量文档](https://docs.coze.cn/guides_environment_variables)也区分开发与生产配置。
+
+- 开发沙箱里的 `PGDATABASE_URL` 和 `COZE_SUPABASE_URL` 是两种访问入口。主机名不同不能证明分库，表 OID 一致也不能证明开发和生产共库。先核对平台标明的环境和资源归属。只有开发侧证据时，生产侧标为待核验。
+- 对已有环境先只读核对。按下节检查建表迁移，另核对绑定、更正函数和 RLS。无生产环境访问权限时注明缺少的证据，不用重跑迁移或写入测试数据来判断环境。
+- [Python SDK](https://pypi.org/project/coze-workload-identity/) 的 `Client.get_project_env_vars()` 返回 `ProjectEnvVars`，可迭代条目的 `key`、`value`，也可按键读取。项目的 [服务端加载器](server/src/platform-env.ts) 通过 `python3` 调用 SDK。排查时核对该环境的 Python 模块和调用条件，仅报告必要键是否存在，不打印变量值、整份环境或连接串。
+
+| 阶段 | 如何核验 |
+| --- | --- |
+| 开发预览 | 查 `dev_run.sh` 或 `dev_run.ps1` 的域名赋值和预览请求目标。预览地址只说明本次预览的配置。 |
+| 微信构建 | 查 `build_wechatmini` 日志与 [域名校验](config/build-settings.cjs)，再核对实际微信包请求的 HTTPS origin。打包成功无法确定用了哪个变量。 |
+| 后端镜像 | 查 `image` 日志，确认只做检查、构建 NestJS 并生成 `server/dist/main.js`。旧日志显示该次未取到域名，无法据此列出镜像里的变量。 |
+| 服务运行 | 查 `main.ts` 启动时的 `loadPlatformEnv()` 和下方登录响应。环境标识、部署成功或进程启动均不能替代业务验证。 |
+
+按 [登录代码](server/src/polls/wechat-login.ts) 区分 `POST /api/profile/wechat` 的响应。400「凭证无效」来自本地格式校验，400「凭证已失效」对应微信返回 40029 或 40163。503「仍可继续使用游客模式」对应缺少 AppID 或 AppSecret，503「请稍后重试」还可能由网络、上游错误或响应异常引起。不要记录临时登录码或令牌。
+
 ## 2027-01-02 PR #1 · 建表、会话和资料设置
 
-PR #1 在 d65092d 的登录修复基础上增加了建表事务。更新此版本须先执行下方迁移，旧记录中的“无需迁移”仅适用于当时的改动。合并代码不会自动完成 TRAE 数据库迁移和微信发布。
+TRAE 已报告开发库建表迁移核验通过。以下为按环境核对的清单，已有环境只补缺失的迁移。
 
-1. 已完成微信绑定迁移的环境，在 TRAE 集成库先执行 [create-poll-once.sql](server/migrations/create-poll-once.sql)。核对 polls.create_request_key 可空、唯一索引 polls_create_request_unique 存在、create_poll_once 仅 service_role 可执行。脚本可重跑，旧数据无需回填。全新环境先同步 schema、执行微信绑定 SQL，再运行建表 SQL。测试脚本只用于空测试库。
+1. 对照 [create-poll-once.sql](server/migrations/create-poll-once.sql) 核对 `polls.create_request_key` 可空、唯一索引 `polls_create_request_unique` 有效、`public.create_poll_once(text,text,text,text,jsonb)` 存在。核对 `service_role` 可执行，`PUBLIC`、`anon`、`authenticated` 均未获执行权。全新环境按下文第 3 步处理，测试脚本只用于空测试库。
 2. 确认数据库迁移状态后，由用户在 TRAE 菜单统一部署同一版本的前后端。旧客户端不带 requestId 仍可建表。新客户端在同一新建页内重试相同内容复用编号，改内容后提交或重新打开新建页会分配新编号。服务端按已验证的发起人和请求编号去重，建表和写入发起人同事务完成。验证并发重试和响应丢失后只生成一张表，同名主动新建仍可生成另一张。
 3. 原 v1 对象仅在 homeScope 匹配时迁移，先写入新键再移除旧键。无域名的旧字符串默认保留但不发送。若能确认旧包唯一后端，首次升级构建前可单独配置 LEGACY_SESSION_ORIGIN，填原始 HTTPS origin（不带末尾斜杠）。仅当它与当前后端完全一致且尚无该域新版会话时才导入。切勿随预览域名自动赋值。未指定时，这部分用户可能需要重新登录微信，旧游客会话不会自动认领。
 4. 验收时模拟口令加入、头像或详情返回 401，检查旧数据清除且不自动重放写请求。模拟老账号登录后的首次首页刷新失败，确认「我的」可重试，恢复后只向该账号提示一次，跳过不重复弹窗。
@@ -25,12 +42,11 @@ PR #1 在 d65092d 的登录修复基础上增加了建表事务。更新此版�
 
 以下为当时的开发环境验收和部署尝试。正式环境的迁移状态需单独核对。
 
-- **数据库已升级**：`poll_profiles` 增补 `guest_token_hash`、`wechat_openid`、`avatar_data`、`avatar_revision`（后两者可空）并加唯一索引；已建 `poll_wechat_sessions`（`token_hash` 主键 + `profile_id` 外键）；已执行 `server/migrations/link-poll-wechat.sql`，`link_poll_wechat` 事务函数已生效。四张业务表均 `ENABLE ROW LEVEL SECURITY` 且无 policy，函数与 `poll_wechat_sessions` 仅授予 `service_role`。新版合并需按下文重新执行 SQL 并同步部署。
+- **数据库已升级**：`poll_profiles` 增补 `guest_token_hash`、`wechat_openid`、`avatar_data`、`avatar_revision`（后两者可空）并加唯一索引；已建 `poll_wechat_sessions`（`token_hash` 主键 + `profile_id` 外键）；已执行 `server/migrations/link-poll-wechat.sql`，`link_poll_wechat` 事务函数已生效。四张业务表均 `ENABLE ROW LEVEL SECURITY` 且无 policy，函数与 `poll_wechat_sessions` 仅授予 `service_role`。后续版本按下文核对实际函数和权限。
 - **注意**：`coze-coding-ai db upgrade -s server/src/storage/database/schema.ts` 在本次环境中未实际写入目标库（四张表与新列均未变化），改用等价 SQL 完成同步。后续若新增表结构，建议先用该 CLI 再核对 `information_schema` 实际列，避免误判为已升级。
 - **后端与前端已联通**：预览 H5 对外 `5000`、NestJS 内部 `3000`，`/api` 经 5000 代理；`TARO_APP_DATA_MODE` 默认 `remote`；`PROJECT_DOMAIN` 由平台注入为 `https://<项目>.dev.coze.site`，已确认打进 weapp 产物。
 - **微信凭据已配置且可读**：`WECHAT_APP_ID`（与 `project.config.json` 的 `wxaac13a36f4640254` 一致）与 `WECHAT_APP_SECRET` 已写入平台服务端环境变量。
-  - **注意**：平台项目环境变量不会自动进入进程 `env`，官方 `supabase-client.ts` 的 `loadEnv()` 在 `COZE_SUPABASE_URL` 已存在时会直接 return，导致微信变量读不到、`/api/profile/wechat` 一律 503。已新增 `server/src/platform-env.ts` 的 `loadPlatformEnv()`，在 `server/src/main.ts` 启动时调用并在 `wechat-login.ts` 兜底调用；只补齐 `undefined` 的键（空字符串视为显式设置，后端测试用它模拟缺凭据）。
-  - **验证方式**：带 `Authorization: Bearer` 调 `POST /api/profile/wechat`，返回 400「微信登录凭证已失效」说明凭据已生效且请求真实到达微信 `code2Session`；返回 503 说明凭据未注入。
+  - **当时的问题。** 数据库客户端提前返回时未补齐微信凭据，已增加独立的服务端加载器。按 [平台环境核验](#平台环境核验) 区分凭据缺失与上游故障。
 - **平台侧已验证**：会话令牌签发与校验、统计表创建/改名/成员同步、`link_poll_wechat` 合并事务 10 项断言（首次绑定、同 openid 再绑定被拒、跨设备游客合并、成员行迁移、属主转移、令牌轮换）、后端集成测试与前端 40 项测试全部通过。微信 `code2Session` 交换、官方隐私授权弹窗与 `chooseAvatar` 需要真机，按第 7、8 步人工复验。
 - **当时的 CLI 尝试**在 `pre_upload` 遇到额度错误 `130000007`。后续用户已手动部署成功，无需重试 CLI。
 
@@ -41,7 +57,7 @@ PR #1 在 d65092d 的登录修复基础上增加了建表事务。更新此版�
 
 1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。保留现有 Supabase 服务端变量，并设置 `WECHAT_APP_ID`（与小程序 `project.config.json` 一致）和 `WECHAT_APP_SECRET`（对应小程序的 AppSecret）。使用扣子平台服务端环境变量，预览和正式环境分别配置。微信登录配置缺失时，其余游客流程仍可使用。
 2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
-3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再在 TRAE 集成库依次执行 `server/migrations/link-poll-wechat.sql` 和 `server/migrations/create-poll-once.sql`。核对完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。本轮必须重跑 SQL，迁移会新增 `poll_members.answer_saved_at` 和 `poll_wechat_sessions.merge_choices`，并替换绑定函数及新增更正函数。旧答卷用成员行现有更新时间补齐，再以单独的答卷保存时间记录新提交。前端和后端从同一提交切换。
+3. 全新环境先同步 [表结构](server/src/storage/database/schema.ts)，用 `information_schema` 核对实际列，再依次应用 [微信绑定迁移](server/migrations/link-poll-wechat.sql) 和 [建表迁移](server/migrations/create-poll-once.sql)。已有环境先核对 `poll_profiles` 的可空唯一列 `guest_token_hash`、`wechat_openid` 及可空头像列 `avatar_data`、`avatar_revision`，另查 `poll_members.answer_saved_at`、`poll_wechat_sessions.merge_choices` 和上方建表清单。业务四表均开启 RLS 且无 policy。核对 `link_poll_wechat`、`resolve_poll_wechat_merge` 和 `create_poll_once` 的定义与执行权限，业务调用仅允许 `service_role`。
 4. 在隔离的预览数据库用 `coze dev` 联调。确认 H5 代理与微信请求都能正常发送 `Authorization` 头且日志不记录凭据。新版前端首次调用 `POST /api/profile/guest`，后续请求使用同一会话。刷新后昵称与列表仍在。
 5. 用两个独立访客验收。A 创建并标注一个有空日期后提交；B 的首页起初无此表，详情也不可读。B 输入正确的六位口令后直达汇总，返回首页和刷新都能找到该表。重复入表仍只有一份成员记录。此时显示 **1 人已填写**。B 只存备注仍是 **1**；至少标注一个日期并提交后是 **2**；清空全部状态并保存后恢复为 **1**，表仍在 B 的列表。B 可看同表成员昵称和逐日标注，不能编辑活动。另在同一会话两个标签页验证旧草稿返回 409。
 6. 用同一 AppID 的微信开发者工具和真机验证分享卡片。A 在汇总页点分享，B 打开卡片直达汇总并立即出现在 B 的列表。B 此时不增加分母，提交日期状态后才计入。测试重复打开、失效邀请、未登录打开及复制口令。H5 保留复制口令，普通统计表 ID 只对已有成员开放。[Taro 分享钩子文档](https://docs.taro.zone/docs/hooks#useshareappmessage)
@@ -132,8 +148,8 @@ PR #1 在 d65092d 的登录修复基础上增加了建表事务。更新此版�
 
 ### 数据库、环境变量与上线核对
 
-- **表结构与事务**：按本文件开头两步执行，确认业务四表保持 RLS 开启且无 policy，前端 bundle 无 Supabase URL、数据库凭据或微信 AppSecret。
-- **服务端环境变量**：由官方模板 `server/src/storage/database/supabase-client.ts` 的 `loadEnv()` 从平台环境（`coze_workload_identity`）加载 `COZE_SUPABASE_URL`、`COZE_SUPABASE_SERVICE_ROLE_KEY` 等。`WECHAT_APP_ID` 与 `WECHAT_APP_SECRET` 也配置在服务端。微信接口见 [小程序登录](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html) 与 [code2Session](https://developers.weixin.qq.com/miniprogram/dev/server/API/user-login/api_code2session.html)。
+- **表结构与事务**：按 [平台环境核验](#平台环境核验) 逐项核对，确认业务四表保持 RLS 开启且无 policy，前端 bundle 无 Supabase URL、数据库凭据或微信 AppSecret。
+- **服务端环境变量**：由 `server/src/platform-env.ts` 的 `loadPlatformEnv()` 从平台环境（`coze_workload_identity`）加载 `COZE_SUPABASE_URL`、`COZE_SUPABASE_SERVICE_ROLE_KEY` 等。`WECHAT_APP_ID` 与 `WECHAT_APP_SECRET` 也配置在服务端。微信接口见 [小程序登录](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html) 与 [code2Session](https://developers.weixin.qq.com/miniprogram/dev/server/API/user-login/api_code2session.html)。
 - **微信构建与部署**。2027-01-02 的平台日志显示 `build_wechatmini` 和 `image` 分开执行。后端镜像的 `deploy_build.sh` 运行 `pnpm validate` 和 `pnpm build:server`，检查 `deploy_run.sh` 所需的 `server/dist/main.js`，启动端口为 `5000`。不要在镜像阶段调用全量 `pnpm build` 或拉取前端域名。
 - **小程序包核验**。远程微信和 TT 构建仍要求 `PROJECT_DOMAIN` 或 `COZE_PROJECT_DOMAIN_DEFAULT` 提供后端 HTTPS origin。本地真机打包可显式指定 `PROJECT_DOMAIN=https://<后端域名>`。平台打包成功不代表已接入正式后端，需核对实际微信包的请求目标。TRAE AI 只做代码修改和本地验证，部署由用户手动操作。
 - **提审前核对**：在实际 AppID 下按本文件验收步骤核对核心游客流程、真实微信登录、原生分享、隐私指引生效、后端合法域名、类目与备案。
