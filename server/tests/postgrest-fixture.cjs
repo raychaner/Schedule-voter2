@@ -12,6 +12,27 @@ function startPostgrestFixture() {
       response.end(body === undefined ? undefined : JSON.stringify(body))
     }
     try {
+      if (pathname === '/rest/v1/rpc/create_poll_once' && request.method === 'POST') {
+        let text = ''
+        for await (const chunk of request) text += chunk
+        const { p_owner_id, p_request_key, p_code, p_title, p_dates } = JSON.parse(text)
+        let poll = p_request_key && rows.polls.find(p => p.create_request_key === p_request_key)
+        if (poll) {
+          if (poll.owner_id !== p_owner_id || poll.title !== p_title || JSON.stringify(poll.candidate_dates) !== JSON.stringify(p_dates)) {
+            return send(200, { status: 'conflict' })
+          }
+        } else {
+          if (rows.polls.some(p => p.code === p_code)) return send(409, { code: '23505' })
+          const profile = rows.poll_profiles.find(p => p.id === p_owner_id)
+          const now = new Date().toISOString()
+          poll = { id: randomUUID(), code: p_code, create_request_key: p_request_key, title: p_title, note: '',
+            owner_id: profile.id, is_demo: false, candidate_dates: p_dates, date_tags: {}, edit_version: 1, created_at: now, updated_at: now }
+          rows.polls.push(poll)
+          rows.poll_members.push({ id: randomUUID(), poll_id: poll.id, member_id: profile.id, nickname: profile.nickname,
+            answers: {}, notes: {}, answer_version: 0, created_at: now, updated_at: now })
+        }
+        return send(200, { status: 'created', poll, members: rows.poll_members.filter(m => m.poll_id === poll.id) })
+      }
       assert.ok(pathname.startsWith('/rest/v1/') && rows[table])
       const filters = [...searchParams].filter(([, value]) => /^(eq\.|in\.)/.test(value))
       let result = rows[table].filter(row => filters.every(([key, filter]) => filter.startsWith('eq.')

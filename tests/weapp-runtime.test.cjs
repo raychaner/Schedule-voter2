@@ -8,6 +8,9 @@ const assert = require('node:assert')
 const path = require('path')
 
 const taroPath = path.resolve(__dirname, '../src/services/poll.ts')
+const remotePath = require.resolve('../src/services/remote/repository.ts')
+const legacyKey = 'schedule-voter2.guest-token.v1'
+const sessionKey = scope => 'schedule-voter2.session.v2:' + encodeURIComponent(scope)
 
 function freshTaro(storage = {}) {
   const taro = {
@@ -47,6 +50,10 @@ Module._load = function (request, parent, isMain) {
   if (request.includes('/network')) {
     return {
       Network: {
+        downloadFile: async ({ url, header }) => {
+          calls.push({ url, header, method: 'download' })
+          return responses[url]
+        },
         request: async ({ url, method, header, data }) => {
           calls.push({ url, method, header, data })
           const key = method + ' ' + url
@@ -65,6 +72,7 @@ function loadServices() {
   // constant has to be present before the require happens.
   globalThis.TARO_APP_DATA_MODE = 'remote'
   delete require.cache[taroPath]
+  delete require.cache[remotePath]
   return require(taroPath)
 }
 
@@ -100,7 +108,7 @@ test('weapp session storage keeps the cached home snapshot across reloads', asyn
   assert.equal(cached.polls[0].title, '缓存的统计表')
 
   // the stored value is an object (wx storage accepts objects), not a JSON string
-  const raw = storage['schedule-voter2.guest-token.v1']
+  const raw = storage[sessionKey('')]
   assert.equal(typeof raw, 'object')
   assert.equal(raw.token, 'a'.repeat(64))
 
@@ -109,6 +117,8 @@ test('weapp session storage keeps the cached home snapshot across reloads', asyn
   const cached2 = services2.home.getCachedHome()
   assert.ok(cached2, 'restart must restore the cached snapshot')
   assert.equal(cached2.profile.nickname, '微信昵称')
+  await services2.home.getHome()
+  assert.equal(calls.filter(c => c.url === '/api/profile/guest').length, 1)
 })
 
 test('weapp share entry joins the target poll in one join-detail call', async () => {
@@ -135,6 +145,7 @@ test('weapp share entry joins the target poll in one join-detail call', async ()
   assert.equal(detail.id, 'poll-1')
   const joinCalls = calls.filter(c => c.url.includes('join-detail'))
   assert.equal(joinCalls.length, 1, 'share entry must use exactly one join-detail call')
+  assert.equal(joinCalls[0].header.Authorization, 'Bearer ' + 'b'.repeat(64))
   assert.equal(joinCalls[0].method, 'POST')
   assert.deepEqual(joinCalls[0].data, { code: '123456' })
   assert.ok(joinCalls[0].header && joinCalls[0].header.Authorization, 'the session token travels in the Authorization header')
@@ -199,5 +210,159 @@ test('weapp expired session clears the cached snapshot', async () => {
   // The first 401 is retried once with a fresh session; the second 401 ends it.
   await assert.rejects(() => services.home.getHome(() => { expiredCallback = true }))
   assert.equal(expiredCallback, true, 'the session expiry callback must fire')
+  assert.equal(guestIssued, 2)
   assert.equal(services.home.getCachedHome(), undefined, 'an expired session must drop the cached snapshot')
+})
+
+test('published WeChat app refuses a local demo build, with no local snapshot writes', async () => {
+  const t = freshTaro()
+  taro = t.taro
+  globalThis.TARO_APP_DATA_MODE = 'local'
+  try {
+    for (const version of ['release', 'unknown', 'develop', 'trial']) {
+      taro.getAccountInfoSync = () => ({ miniProgram: { envVersion: version } })
+      delete require.cache[taroPath]
+      const services = require(taroPath)
+      const blocked = version === 'release' || version === 'unknown'
+      assert.equal(services.releaseDemoBlocked, blocked)
+      assert.equal(services.dataMode, blocked ? 'remote' : 'local-demo')
+      assert.equal(t.storage['schedule-voter2.local.v1'], undefined)
+    }
+    taro.getAccountInfoSync = () => { throw Error('unavailable') }
+    delete require.cache[taroPath]
+    assert.equal(require(taroPath).releaseDemoBlocked, true)
+  } finally {
+    globalThis.TARO_APP_DATA_MODE = 'remote'
+    delete require.cache[taroPath]
+  }
+})
+
+test('remote link stores a new session only after verified WeChat binding', async () => {
+  const t = freshTaro()
+  taro = t.taro
+  calls = []
+  const guest = 'a'.repeat(64), linked = 'b'.repeat(64)
+  const key = sessionKey('')
+  t.storage[key] = { token: guest, homeScope: '' }
+  const services = loadServices()
+  const profile = { id: 'linked-profile', nickname: '昵称' }
+  const result = { status: 'linked', profile, token: linked, firstLogin: true, conflictCount: 0 }
+  responses = {
+    'POST /api/profile/wechat': { statusCode: 200, data: { status: 'success', data: result } },
+  }
+  await assert.rejects(() => services.identity.linkWechat('fixture-code'), /微信身份验证未完成/)
+  assert.equal(t.storage[key].token, guest)
+  profile.wechatLinked = true
+  const success = await services.identity.linkWechat('fixture-code')
+  assert.equal(success.profile.wechatLinked, true)
+  assert.deepEqual(t.storage[key], { token: linked, homeScope: '' })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].header.Authorization, 'Bearer ' + guest)
+  assert.deepEqual(calls[1].data, { code: 'fixture-code' })
+})
+
+const success = data => ({ statusCode: 200, data: { status: 'success', data } })
+const snapshot = { profile: { id: 'test', nickname: '用户', wechatLinked: true }, polls: [] }
+
+test('backend switch isolates home, share and avatar, and switching back restores the original account', async () => {
+  const a = 'https://a.invalid', b = 'https://b.invalid'
+  const old = 'a'.repeat(64), next = 'b'.repeat(64)
+  const t = freshTaro({ [legacyKey]: { token: old, homeScope: a + '/', home: snapshot } })
+  taro = t.taro
+  calls = []
+  responses = {
+    '/api/profile/guest': success({ token: next }),
+    '/api/profile/home': success(snapshot),
+    '/api/polls/join-detail': success({ id: 'p' }),
+    '/api/profile/avatar': { statusCode: 200, tempFilePath: 'demo' },
+  }
+  try {
+    globalThis.PROJECT_DOMAIN = b
+    const other = loadServices()
+    assert.equal(other.home.getCachedHome(), undefined)
+    await other.polls.joinDetail('123456')
+    await require(remotePath).downloadAvatar('/api/profile/avatar')
+    await other.home.getHome()
+    assert.equal(calls[0].header.Authorization, undefined)
+    assert.ok(calls.slice(1).every(c => c.header.Authorization === 'Bearer ' + next))
+    assert.equal(t.storage[legacyKey].token, old)
+    globalThis.PROJECT_DOMAIN = a
+    const original = loadServices()
+    assert.deepEqual(original.home.getCachedHome(), snapshot)
+    await original.home.getHome()
+    assert.equal(calls.at(-1).header.Authorization, 'Bearer ' + old)
+    assert.equal(t.storage[sessionKey(b)].token, next)
+    assert.equal(t.storage[legacyKey], undefined)
+  } finally { delete globalThis.PROJECT_DOMAIN }
+})
+
+test('unscoped legacy tokens stay on device unless the original backend is explicitly pinned', async () => {
+  const old = 'a'.repeat(64)
+  const t = freshTaro({ [legacyKey]: old })
+  taro = t.taro
+  calls = []
+  responses = { '/api/profile/guest': success({ token: 'b'.repeat(64) }), '/api/profile/home': success(snapshot) }
+  try {
+    globalThis.LEGACY_SESSION_ORIGIN = 'https://original.invalid'
+    globalThis.PROJECT_DOMAIN = 'https://other.invalid'
+    await loadServices().home.getHome()
+    assert.equal(t.storage[legacyKey], old)
+    assert.ok(calls.every(c => c.header.Authorization !== 'Bearer ' + old))
+    globalThis.PROJECT_DOMAIN = globalThis.LEGACY_SESSION_ORIGIN
+    await loadServices().home.getHome()
+    assert.equal(calls.at(-1).header.Authorization, 'Bearer ' + old)
+    assert.equal(t.storage[legacyKey], undefined)
+  } finally { delete globalThis.LEGACY_SESSION_ORIGIN; delete globalThis.PROJECT_DOMAIN }
+})
+
+test('join 401 notifies mounted views, blocks stale writes and rejects a late home response', async () => {
+  const t = freshTaro({ [sessionKey('')]: { token: 'c'.repeat(64), homeScope: '', home: snapshot } })
+  taro = t.taro
+  calls = []
+  let release, notifications = 0
+  responses = {
+    '/api/profile/home': () => new Promise(resolve => { release = resolve }),
+    '/api/polls/join': { statusCode: 401 },
+    '/api/profile/guest': { statusCode: 503 },
+  }
+  const { home, polls, identity } = loadServices()
+  const unsubscribe = home.onSessionExpired(() => notifications++)
+  const pending = home.getHome()
+  await new Promise(resolve => setImmediate(resolve))
+  await assert.rejects(polls.join('123456'), /会话已失效/)
+  assert.equal(notifications, 1)
+  assert.equal(home.getCachedHome(), undefined)
+  release(success(snapshot))
+  await assert.rejects(pending, /会话已失效/)
+  await assert.rejects(home.getHome(), /无法建立访客会话/)
+  await assert.rejects(identity.rename('新昵称'), /会话已失效/)
+  assert.equal(calls.length, 3)
+  responses['/api/profile/guest'] = success({ token: 'd'.repeat(64) })
+  responses['/api/profile/home'] = success({ profile: { id: 'new', nickname: '游客' }, polls: [] })
+  assert.equal((await home.getHome()).profile.id, 'new')
+  assert.equal(calls.filter(call => call.url === '/api/polls/join').length, 1)
+  unsubscribe()
+  responses['/api/profile/avatar'] = { statusCode: 401 }
+  await assert.rejects(require(remotePath).downloadAvatar('/api/profile/avatar'))
+  assert.equal(notifications, 1)
+  assert.equal(home.getCachedHome(), undefined)
+})
+
+test('a late 401 for the former guest cannot expire a verified WeChat session', async () => {
+  const t = freshTaro({ [sessionKey('')]: { token: 'a'.repeat(64), homeScope: '' } })
+  taro = t.taro
+  let release, expired = false
+  responses = {
+    '/api/profile/home': () => new Promise(resolve => { release = resolve }),
+    '/api/profile/wechat': success({ status: 'linked', profile: snapshot.profile, token: 'b'.repeat(64) }),
+  }
+  const { home, identity } = loadServices()
+  home.onSessionExpired(() => { expired = true })
+  const pending = home.getHome()
+  await new Promise(resolve => setImmediate(resolve))
+  await identity.linkWechat('fixture-code')
+  release({ statusCode: 401 })
+  await assert.rejects(pending)
+  assert.equal(expired, false)
+  assert.equal(t.storage[sessionKey('')].token, 'b'.repeat(64))
 })

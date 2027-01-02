@@ -4,8 +4,9 @@ import Taro, { useDidShow, useLoad, useShareAppMessage } from "@tarojs/taro"
 import { ScheduleButton, ScheduleHeader, ScheduleInput } from "../../components/schedule-ui"
 import { CandidateCalendar } from "../../components/candidate-calendar"
 import { ProfileAvatar, memberAvatarPath } from "../../components/profile-avatar"
+import { ReleaseConfigError } from "../../components/release-config-error"
 import { backToHome, disableNativeLeaveAlert, navigationMetrics } from "../../services/platform/navigation"
-import { polls, dataMode, isValidJoinCode } from "../../services/poll"
+import { home, polls, dataMode, isValidJoinCode, releaseDemoBlocked } from "../../services/poll"
 import { PollConflictError, type DateAnswers, type PollDetail } from "../../types/poll"
 import { buildCalendar, currentMonth, shiftMonth, toggleDate, WEEKDAYS } from "../../utils/calendar"
 import { getRecommendations, nextAnswer, ownAnswers, resultMonths, sameAnswers, summarizeDates, previewPolicy, type ResultMode, type ResultFilter, type DateSummary } from "../../utils/results"
@@ -53,11 +54,16 @@ function openPopoverAbove(key: string, event: CommonEvent) {
 }
 
 export default function ResultsPage() {
+  return releaseDemoBlocked ? <ReleaseConfigError /> : <ResultsPageContent />
+}
+
+function ResultsPageContent() {
   const [id, setId] = useState("")
   const [inviteCode, setInviteCode] = useState("")
   const [poll, setPoll] = useState<PollDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  const [sessionExpired, setSessionExpired] = useState(false)
   const [mode, setMode] = useState<ResultMode>("summary")
   const [filter, setFilter] = useState<ResultFilter>("all")
   const [draft, setDraft] = useState<DateAnswers>({})
@@ -131,6 +137,11 @@ export default function ResultsPage() {
   } : { title: "哪天有空统计表", path: "/pages/home/index" })
   useDidShow(refreshSummary)
   useEffect(() => () => { ++loadRequest.current }, [])
+  useEffect(() => home.onSessionExpired?.(() => {
+    ++loadRequest.current
+    setSessionExpired(true); setLoading(false); setPoll(null)
+    setPopover(null); setEditOpen(false); setLeaveOpen(false); setMode("summary")
+  }), [])
   useEffect(() => {
     if (Taro.getEnv() !== Taro.ENV_TYPE.WEB || typeof document === "undefined") return
     function onVisibility() { if (!document.hidden) refreshSummary() }
@@ -287,6 +298,12 @@ export default function ResultsPage() {
     }
     finally { editLock.current = false; setEditSaving(false) }
   }
+  if (sessionExpired) return <View className="schedule-page results-page">
+    <ScheduleHeader title="哪天有空统计表" onBack={goHome} />
+    <View className="state-page"><Text>会话已失效，请返回首页确认身份后重新进入</Text>
+      <ScheduleButton className="secondary-button" onClick={goHome}>返回首页</ScheduleButton>
+    </View>
+  </View>
   const actionText = saving ? "正在保存…" : mode === "vote" ? "完成并返回统计" : "去标注我的时间"
   const actionIcon = mode === "vote" ? checkWhite : editWhite
   return <View className={"schedule-page results-page" + (mode === "vote" && conflict ? " vote-conflict" : "")} onClick={popover ? () => setPopover(null) : undefined}>

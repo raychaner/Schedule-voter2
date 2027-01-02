@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'crypto'
+import { createHash, randomBytes, randomInt, randomUUID } from 'crypto'
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common'
 import { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../storage/database/supabase-client'
@@ -407,45 +407,31 @@ export class PollsService {
     if (!isRecord(input)) throw new BadRequestException('参数格式无效')
     const error = this.validateCreateInput(input, input.candidateDates)
     if (error) throw new BadRequestException(error)
+    const { requestId } = input
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(requestId))) {
+      throw new BadRequestException('创建请求编号无效')
+    }
+    // Scope retries to the authenticated creator, independent of later owner transfers.
+    const key = requestId ? createHash('sha256').update(JSON.stringify([identity.id, requestId])).digest('hex') : null
+    const dates = [...new Set(input.candidateDates)].sort()
     const client = this.client()
-
-    let pollRow: PollRow | null = null
-    for (let attempt = 0; attempt < 10 && !pollRow; attempt++) {
-      const code = String(100000 + Math.floor(Math.random() * 900000))
-      const result = await client.from('polls').insert({
-        id: randomUUID(),
-        code,
-        title: input.title.trim(),
-        note: '',
-        owner_id: identity.id,
-        is_demo: false,
-        candidate_dates: [...new Set(input.candidateDates)].sort(),
-        date_tags: {},
-        edit_version: 1,
-      }).select('*').maybeSingle()
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const result = await client.rpc('create_poll_once', {
+        p_owner_id: identity.id,
+        p_request_key: key,
+        p_code: String(randomInt(100000, 1000000)),
+        p_title: input.title.trim(),
+        p_dates: dates,
+      })
       if (result.error) {
         if (result.error.code === '23505') continue
         throw new Error(result.error.message)
       }
-      pollRow = result.data as PollRow
+      if (result.data?.status === 'conflict') throw new ConflictException('该创建请求已用于其他内容，请先查看我的统计表')
+      if (!result.data?.poll || !Array.isArray(result.data.members)) throw new Error('未能确认建表结果')
+      return this.toListItem(result.data.poll, result.data.members, identity)
     }
-    if (!pollRow) throw new Error('暂时无法生成编号，请稍后再试')
-
-    const memberInsert = await client.from('poll_members').insert({
-      id: randomUUID(),
-      poll_id: pollRow.id,
-      member_id: identity.id,
-      nickname: identity.nickname,
-      answers: {},
-      notes: {},
-      answer_version: 0,
-    }).select('id')
-    if (memberInsert.error) {
-      await client.from('polls').delete().eq('id', pollRow.id)
-      throw new Error(memberInsert.error.message)
-    }
-
-    return this.toListItem(pollRow, await this.fetchMemberRowsByPollIds([pollRow.id]), identity)
+    throw new Error('暂时无法生成编号，请稍后再试')
   }
 
   private validateCreateInput(input: { title?: unknown }, candidateDates: unknown): string | null {

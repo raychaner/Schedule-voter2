@@ -2,6 +2,21 @@
 
 > T4 已通过平台验收，T5 初版已接入扣子平台。游客会话、口令入表、微信分享和登录绑定两批改动统一交接。导入交接消息指定的第二批提交即可获得全部改动。
 
+## 2027-01-02 PR #1 · 建表、会话和资料设置
+
+PR #1 在 d65092d 的登录修复基础上增加了建表事务。更新此版本须先执行下方迁移，旧记录中的“无需迁移”仅适用于当时的改动。合并代码不会自动完成 TRAE 数据库迁移和微信发布。
+
+1. 已完成微信绑定迁移的环境，在 TRAE 集成库先执行 [create-poll-once.sql](server/migrations/create-poll-once.sql)。核对 polls.create_request_key 可空、唯一索引 polls_create_request_unique 存在、create_poll_once 仅 service_role 可执行。脚本可重跑，旧数据无需回填。全新环境先同步 schema、执行微信绑定 SQL，再运行建表 SQL。测试脚本只用于空测试库。
+2. 先部署后端，后构建并发布对应前端。旧客户端不带 requestId 仍可建表。新客户端在同一新建页内重试相同内容复用编号，改内容后提交或重新打开新建页会分配新编号。服务端按已验证的发起人和请求编号去重，建表和写入发起人同事务完成。验证并发重试和响应丢失后只生成一张表，同名主动新建仍可生成另一张。
+3. 原 v1 对象仅在 homeScope 匹配时迁移，先写入新键再移除旧键。无域名的旧字符串默认保留但不发送。若能确认旧包唯一后端，首次升级构建前可单独配置 LEGACY_SESSION_ORIGIN，填原始 HTTPS origin（不带末尾斜杠）。仅当它与当前后端完全一致且尚无该域新版会话时才导入。切勿随预览域名自动赋值。未指定时，这部分用户可能需要重新登录微信，旧游客会话不会自动认领。
+4. 验收时模拟口令加入、头像或详情返回 401，检查旧数据清除且不自动重放写请求。模拟老账号登录后的首次首页刷新失败，确认「我的」可重试，恢复后只向该账号提示一次，跳过不重复弹窗。
+
+## 2026-12-31 微信正式版假登录修复（历史记录）
+- 根因：旧 pack 脚本没有设置数据模式，Taro 默认 local；「我的」仍显示微信一键登录并仅切换 `demoSignedIn`，即使是正式发布包也不会请求微信或后端。
+- 统一默认远程、校验小程序 HTTPS 后端 origin、禁止正式版 local、删除模拟登录；真实身份返回校验成功后才显示「微信已登录」，首次及资料不完整的账号可选择补充头像、昵称。
+- **无需数据库迁移，勿清理本机数据或数据库。** 旧演示包的本机统计表不等于云端数据，不会自动上传。
+- TRAE 同步本次源码后核实线上后端 HTTPS 域名与微信 request/downloadFile 合法域名，以及服务端微信凭据。重新打包微信前端并上传审核发布，不是只重启后端。确认首页显示「云端」，登录请求实际到达 `POST /api/profile/wechat`；已同意隐私时可能不再次弹微信隐私窗口，这是正常行为。用另一微信设备核实跨设备数据；验证拒绝授权、无效 code 和后端失败时仍是游客。首次及登录后资料不完整时可补充或跳过。
+
 ## 2026-12-30 备注功能下线
 
 同步本次前端和后端代码，无需数据库迁移。新建和编辑统计表时忽略旧客户端传来的活动备注，详情和摘要的 `note` 兼容字段固定为空。答卷保存忽略新增备注，详情成员行不再返回 `notes`。普通保存保留历史备注，明确发送空答卷和空备注对象时按「移除我的答卷」清除二者。验收时用历史数据确认备注在汇总、逐日详情和日期浮窗均不可见，再验证新建、改主题、追加日期、标注和移除答卷。
@@ -28,7 +43,7 @@
 
 1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。保留现有 Supabase 服务端变量，并设置 `WECHAT_APP_ID`（与小程序 `project.config.json` 一致）和 `WECHAT_APP_SECRET`（对应小程序的 AppSecret）。使用扣子平台服务端环境变量，预览和正式环境分别配置。微信登录配置缺失时，其余游客流程仍可使用。
 2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
-3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再通过项目 Supabase 数据库管理入口执行仓库的 `server/migrations/link-poll-wechat.sql`。两步都完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。本轮必须重跑 SQL，迁移会新增 `poll_members.answer_saved_at` 和 `poll_wechat_sessions.merge_choices`，并替换绑定函数及新增更正函数。旧答卷用成员行现有更新时间补齐，再以单独的答卷保存时间记录新提交。前端和后端从同一提交切换。
+3. 先运行 `coze-coding-ai db upgrade -s server/src/storage/database/schema.ts`，再在 TRAE 集成库依次执行 `server/migrations/link-poll-wechat.sql` 和 `server/migrations/create-poll-once.sql`。核对完成后启动新版。核对 `poll_profiles` 的 `guest_token_hash`、`wechat_openid` 均为可空唯一列，`avatar_data` 和 `avatar_revision` 可空，`poll_wechat_sessions` 已创建。四张业务表开启 RLS 且没有 policy，`link_poll_wechat` 仅允许 `service_role` 执行。本轮必须重跑 SQL，迁移会新增 `poll_members.answer_saved_at` 和 `poll_wechat_sessions.merge_choices`，并替换绑定函数及新增更正函数。旧答卷用成员行现有更新时间补齐，再以单独的答卷保存时间记录新提交。前端和后端从同一提交切换。
 4. 在隔离的预览数据库用 `coze dev` 联调。确认 H5 代理与微信请求都能正常发送 `Authorization` 头且日志不记录凭据。新版前端首次调用 `POST /api/profile/guest`，后续请求使用同一会话。刷新后昵称与列表仍在。
 5. 用两个独立访客验收。A 创建并标注一个有空日期后提交；B 的首页起初无此表，详情也不可读。B 输入正确的六位口令后直达汇总，返回首页和刷新都能找到该表。重复入表仍只有一份成员记录。此时显示 **1 人已填写**。B 只存备注仍是 **1**；至少标注一个日期并提交后是 **2**；清空全部状态并保存后恢复为 **1**，表仍在 B 的列表。B 可看同表成员昵称和逐日标注，不能编辑活动。另在同一会话两个标签页验证旧草稿返回 409。
 6. 用同一 AppID 的微信开发者工具和真机验证分享卡片。A 在汇总页点分享，B 打开卡片直达汇总并立即出现在 B 的列表。B 此时不增加分母，提交日期状态后才计入。测试重复打开、失效邀请、未登录打开及复制口令。H5 保留复制口令，普通统计表 ID 只对已有成员开放。[Taro 分享钩子文档](https://docs.taro.zone/docs/hooks#useshareappmessage)
@@ -72,7 +87,7 @@
 
 下表是本批部署后的接口。NestJS 代码位于 `server/src/polls/`，全局前缀 `/api`（与 `src/network.ts` 的 `PROJECT_DOMAIN + '/api/...'` 对应）。`main.ts` 的 `HttpStatusInterceptor` 将 POST 默认 201 改为 200。
 
-- **请求头**：`/api/hello`、`/api/health` 和 `POST /api/profile/guest` 可匿名访问。其他业务接口使用 `Authorization: Bearer <游客令牌>`，缺失或无效返回 **401**。服务端使用安全随机数签发令牌，数据库只保存摘要，前端只将令牌存于本机（`schedule-voter2.guest-token.v1`，存储不可用时留在会话内存）。
+- **请求头**：`/api/hello`、`/api/health` 和 `POST /api/profile/guest` 可匿名访问。其他业务接口使用 `Authorization: Bearer <游客令牌>`，缺失或无效返回 **401**。服务端使用安全随机数签发令牌，数据库只保存摘要，前端只将令牌存于本机（`schedule-voter2.session.v2:<编码后的后端地址>`，存储不可用时留在会话内存）。
 - **成功响应**：HTTP 200，body 为 `{ "status": "success", "data": ... }`。
 - **错误语义**：参数不合法 **400**；未加入的人提交答卷或普通成员编辑活动返回 **403**；写入的目标表不存在返回 **404**；版本不一致或底层 CAS 并发失败返回 **409**；口令查询超过每身份 30 次/分钟返回 **429**。
 
@@ -88,7 +103,7 @@
 | POST | `/api/profile/avatar` | `{ image }` | `{ avatarRevision }` | 微信已登录账号可上传 base64 图片或传 `null` 移除；单张源图至多 4 MB，后端只保留不带元数据的 96×96 JPEG 缩略图 |
 | GET | `/api/profile/avatar` | 无 | JPEG | 仅可读自己的头像 |
 | GET | `/api/polls` | 无 | `PollListItem[]` | 仅含本人发起或已加入的表，按 `createdAt` 降序，摘要按已提交成员计算 |
-| POST | `/api/polls` | `{ title, note?, candidateDates }` | `PollListItem` | 校验标题非空且长度 ≤32、备注 trim 后 ≤60 字、日期合法非空且为 `YYYY-MM-DD`；随机生成唯一 6 位 `code`，`is_demo=false`；自动成为成员但尚未提交答卷 |
+| POST | `/api/polls` | `{ title, candidateDates, requestId? }` | `PollListItem` | 主题 1–32 字符，日期非空，忽略旧备注。请求编号为 8–80 位字母、数字、下划线或短横线。同一发起人相同请求返回同一张表，编号复用但内容不一致返回 409 |
 | GET | `/api/polls/by-code/:code` | 路径参数 `code` | `PollListItem \| null` | 按 6 位数字字符串查询摘要，找不到返回 `data: null`；首页的口令入口直接调用 `join` |
 | POST | `/api/polls/join` | `{ code }` | `PollListItem \| null` | 口令匹配即写入成员记录，表出现在访客列表中；重复加入保留原答卷，找不到返回 `data: null` |
 | POST | `/api/polls/join-detail` | `{ code }` | `PollDetail \| null` | 分享卡片入口，沿用口令校验及限流，加入后直接返回该表详情 |
@@ -105,17 +120,17 @@
 ### 前端切换与本地/云端隔离
 
 - 注入点：`src/services/poll.ts`。判断 `typeof TARO_APP_DATA_MODE !== 'undefined' && TARO_APP_DATA_MODE === 'remote'`：成立则 `createRemoteRepository()`（`src/services/remote/repository.ts`），否则 `createLocalRepository(deviceStorage)`（`src/services/local/repository.ts`）。
-- `TARO_APP_DATA_MODE` 在 `config/index.ts` 的 `defineConstants` 注入。默认（含 `pnpm test`、`pnpm build:weapp` 不带环境变量时）为 `local`（本地演示仓库，数据键 `schedule-voter2.local.v1`）。
-- 平台 `.cozeproj/scripts/dev_run.sh` 与 `.cozeproj/scripts/deploy_build.sh` 顶部默认 `export TARO_APP_DATA_MODE="${TARO_APP_DATA_MODE:-remote}"`。想在平台预览本地模拟流程时，以 `TARO_APP_DATA_MODE=local coze dev` 重启即可，不需要改代码。
+- `TARO_APP_DATA_MODE` 在 `config/index.ts` 由 `config/build-settings.cjs` 统一注入，所有构建默认 remote；仅显式设置 local 才使用本地演示仓库（数据键 `schedule-voter2.local.v1`），未编译 Node 测试除外。远程微信/TT 打包缺失 HTTPS 后端 origin 时拒绝构建；正式微信版本拒绝使用演示仓库。
+- 平台预览与部署默认 remote，部署明确拒绝 local。只想演示时可以 `TARO_APP_DATA_MODE=local coze dev`，不得上传该演示包。微信正式发布包必须在正确后端域名下重新构建并提交审核。
 - 远程模式页面文案按 `dataMode === 'remote'` 区分：结果页标签「云端记录」、首页计数后缀「· 云端」、分享弹窗「邀请好友填写」。数据库从不写入演示数据（`is_demo` 恒为 `false`），`isDemo` 字段保留用于兼容本地演示仓库。
 
 ### 首页缓存与分享入表
 
-- **本机快照**：`GET /api/profile/home` 成功后，远程仓库把 `{ token, homeScope, home: { profile, polls } }` 写进 `schedule-voter2.guest-token.v1`（对象形式，微信存储直接可用）。`homeScope` 取构建期 `PROJECT_DOMAIN`；作用域或令牌不一致时缓存作废。
-- **首屏顺序**：同一会话再次打开时先渲染快照并显示「正在加载最新内容…」，刷新成功后覆盖；失败保留快照并提示「更新失败，显示上次内容。点击重试」；401 会先清缓存再换新会话重试一次，仍失败则清除旧会话显示内容。
+- **本机快照**：`GET /api/profile/home` 成功后，远程仓库把 `{ token, homeScope, home: { profile, polls } }` 写进 `schedule-voter2.session.v2:<编码后的后端地址>`（对象形式，微信存储直接可用）。`homeScope` 取构建期 `PROJECT_DOMAIN`；作用域或令牌不一致时缓存作废。
+- **首屏顺序**：同一会话再次打开时先渲染快照并显示「正在加载最新内容…」，刷新成功后覆盖；失败保留快照并提示「更新失败，显示上次内容。点击重试」；当前会话收到 401 立即清空旧身份和缓存，首页和资料读取换新会话重试一次，写请求不自动重放。
 - **分享入表**：分享路径为 `/pages/results/index?invite=<code>`，页面用 `POST /api/polls/join-detail` 一次完成「加入 + 取详情」，重复进入保留原答卷。首页口令加入仍走 `POST /api/polls/join`（只返回摘要）。
 - **无保活请求**：首页与分享入口都不额外发 `/api/profile` 或 `/api/polls`。
-- 单元验证见 `tests/weapp-runtime.test.cjs`（wx 风格存储与请求层的 4 项语义测试）。注意 `src/services/poll.ts` 在模块加载时即按 `TARO_APP_DATA_MODE` 选定仓库，测试必须先设 `globalThis.TARO_APP_DATA_MODE` 再 require。
+- 单元验证见 `tests/weapp-runtime.test.cjs`（wx 风格存储与请求层测试）。注意 `src/services/poll.ts` 在模块加载时即按 `TARO_APP_DATA_MODE` 选定仓库，测试必须先设 `globalThis.TARO_APP_DATA_MODE` 再 require。
 
 ### 数据库、环境变量与上线核对
 

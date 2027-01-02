@@ -9,6 +9,7 @@ import dotenv from 'dotenv';
 import devConfig from './dev';
 import prodConfig from './prod';
 import pkg from '../package.json';
+import { resolveBuildSettings } from './build-settings.cjs';
 
 dotenv.config({ path: path.resolve(__dirname, '../.env.local') });
 
@@ -52,6 +53,7 @@ export default defineConfig<'vite'>(async (merge, _env) => {
   const defaultOutputRoot = outputRootMap[process.env.TARO_ENV || ''] || 'dist';
   const outputRoot = process.env.OUTPUT_ROOT?.trim() || defaultOutputRoot;
   const isH5 = process.env.TARO_ENV === 'h5';
+  const buildSettings = resolveBuildSettings(process.env);
 
   const buildMiniCIPluginConfig = () => {
     const hasWeappConfig = !!process.env.TARO_APP_WEAPP_APPID;
@@ -98,13 +100,10 @@ export default defineConfig<'vite'>(async (merge, _env) => {
     outputRoot,
     plugins: ['@tarojs/plugin-generator', ...buildMiniCIPluginConfig()],
     defineConstants: {
-      PROJECT_DOMAIN: JSON.stringify(
-        process.env.PROJECT_DOMAIN ||
-          process.env.COZE_PROJECT_DOMAIN_DEFAULT ||
-          '',
-      ),
+      PROJECT_DOMAIN: JSON.stringify(buildSettings.domain),
+      LEGACY_SESSION_ORIGIN: JSON.stringify(process.env.LEGACY_SESSION_ORIGIN?.trim() || ''),
       TARO_ENV: JSON.stringify(process.env.TARO_ENV),
-      TARO_APP_DATA_MODE: JSON.stringify(process.env.TARO_APP_DATA_MODE || 'local'),
+      TARO_APP_DATA_MODE: JSON.stringify(buildSettings.mode),
     },
     copy: {
       patterns: process.env.TARO_ENV === 'weapp' ? [{ from: 'src/sitemap.json', to: `${outputRoot}/sitemap.json` }] : [],

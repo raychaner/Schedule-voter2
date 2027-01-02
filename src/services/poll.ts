@@ -1,11 +1,21 @@
+import Taro from '@tarojs/taro'
 import type { HomeRepository, IdentityRepository, PollRepository } from '../types/poll'
 import { createLocalRepository } from './local/repository'
 import { deviceStorage } from './local/storage'
 import { createRemoteRepository } from './remote/repository'
 
-// Defaults to local-demo unless TARO_APP_DATA_MODE=remote is injected at build time.
-export const dataMode: 'local-demo' | 'remote' =
-  typeof TARO_APP_DATA_MODE !== 'undefined' && TARO_APP_DATA_MODE === 'remote' ? 'remote' : 'local-demo'
+// Actual builds default to remote in config; uncompiled Node tests use local-demo.
+const configuredMode = typeof TARO_APP_DATA_MODE !== 'undefined' && TARO_APP_DATA_MODE === 'remote' ? 'remote' : 'local-demo'
+function isWechatDemoForbidden(): boolean {
+  if (Taro.getEnv() !== Taro.ENV_TYPE.WEAPP) return false
+  try {
+    const version = Taro.getAccountInfoSync().miniProgram.envVersion
+    return version !== 'develop' && version !== 'trial'
+  } catch { return true }
+}
+// Never initialize or expose the local demo repository in a published WeChat app.
+export const releaseDemoBlocked = configuredMode === 'local-demo' && isWechatDemoForbidden()
+export const dataMode: 'local-demo' | 'remote' = releaseDemoBlocked ? 'remote' : configuredMode
 
 const repository: PollRepository & IdentityRepository & HomeRepository = dataMode === 'remote'
   ? createRemoteRepository()
@@ -13,6 +23,7 @@ const repository: PollRepository & IdentityRepository & HomeRepository = dataMod
 
 export const polls: PollRepository = repository
 export const home: HomeRepository = {
+  onSessionExpired: repository.onSessionExpired,
   getCachedHome: repository.getCachedHome,
   getHome: repository.getHome,
 }

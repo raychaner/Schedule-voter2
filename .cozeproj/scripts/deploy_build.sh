@@ -2,6 +2,10 @@
 set -Eeuo pipefail
 
 export TARO_APP_DATA_MODE="${TARO_APP_DATA_MODE:-remote}"
+if [[ "$TARO_APP_DATA_MODE" != "remote" ]]; then
+    echo "Deployment requires TARO_APP_DATA_MODE=remote." >&2
+    exit 1
+fi
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 if [[ "${COZE_TARO_LOCAL_ACTIVE:-}" != "${ROOT_DIR}" ]]; then
