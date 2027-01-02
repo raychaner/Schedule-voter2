@@ -26,6 +26,7 @@
 - **分开构建。** 本项目的 `build_wechatmini` 与 `image` 并行运行。微信包由前者构建。后端镜像的 `deploy_build.sh` 安装依赖后执行 `pnpm validate`、`pnpm build:server`，检查 `server/dist/main.js`，由 `deploy_run.sh` 在端口 5000 启动。镜像无需前端域名，不要在此执行全量 `pnpm build` 重复打包。
 - **按阶段核对变量。** 分别确认开发预览、小程序构建、镜像构建和服务运行时能获取哪些变量。使用平台 SDK 时核对适用阶段及文档依据，保留服务启动时的 `loadPlatformEnv()`。不要从变量名推断正式域名、写死预览地址或切到 `local` 绕过远程包的 HTTPS 校验。 排查时只报告必要变量是否存在，不输出环境变量全集、连接串或 SDK 返回值。详见 [平台环境核验](TRAE接棒.md#平台环境核验)。
 - **排查与回归。** 先找失败任务的首个有效报错，对比最近成功部署的提交。构建入口或校验变更后，复验无前端域名时镜像能构建、远程小程序打包会拒绝缺失或非法域名（见 [构建测试](tests/taro-build.test.cjs)）。分开记录本地测试、平台部署、微信提审、审核结果和真机验收。最近成功记录见 [开发进度](开发进度.md)。
+- **数据库请求计数与预览日志。** 核实每个操作的数据库请求次数时用 `pg_stat_statements` 前后差值，快照查询要排除自身。开发预览日志在 `/app/work/logs/bypass/`（`dev.log`、`app.log`），不是 `/tmp/coze-logs`。
 
 ## 后端与数据模式（T5 已接入）
 
@@ -35,6 +36,7 @@
 - **数据库与 RLS**：schema 在 `server/src/storage/database/schema.ts`（`poll_profiles`、`polls`、`poll_members`、`poll_wechat_sessions`，另保留平台 `health_check`；目录内只放 `schema.ts` 和官方 `supabase-client.ts`）。新环境先同步并核实表结构，再依次执行 `server/migrations/link-poll-wechat.sql`、`server/migrations/create-poll-once.sql` 和 `server/migrations/poll-fast-paths.sql`。业务四表保持 RLS 开启且无 policy，业务函数仅对 `service_role` 开放。Supabase 环境变量由平台官方加载器读取。
   - **先核对目标环境。** [TRAE 集成数据库说明](https://docs.coze.cn/guides_integrate_database)明确区分开发库与生产库。开发环境两个连接入口的表 OID 一致，不能证明线上服务连接同一库。存量环境先只读核对列、索引、函数、执行权限及 RLS，已满足要求的迁移不重复执行。CLI 成功或部署日志中的数据库步骤成功，均不能替代逐项核验。
   - **绑定合并语义**：`link_poll_wechat` 将当前游客档案合并进对应微信账号，迁移成员行和属主，签发新会话并使旧游客会话失效。同表冲突按 `answer_saved_at` 采用最后提交的答卷，同一时间采用微信侧，非冲突内容均保留。退出或关闭提示时默认合并已生效。`resolve_poll_wechat_merge` 允许本次登录会话在 15 分钟内改用一侧的冲突项，使用合并后的答卷版本防止覆盖后续提交。
+  - **迁移现状（2027-01-03 核对）**。开发库已执行 `poll-fast-paths.sql`，六个业务 RPC 就绪（仅 `service_role` 可执行、SECURITY INVOKER、`search_path` 固定），四张业务表 RLS 开启且无 policy。生产库仍缺这六个函数，且 `create_poll_once` 的 EXECUTE 仍授予 PUBLIC/anon/authenticated。平台 SQL 工具在生产环境只允许 SELECT，生产库的函数迁移与授权收紧须由用户手动执行后逐项复验；开发库结果不能代表生产库。
 
 - **并发与汇总一致性**：远程 `answerVersion`/`editVersion` 是服务端版本字符串，前端只透传或比较相等。数据库用整数列 `answer_version`/`edit_version` 做 CAS 防并发覆盖。已提交成员某天未标计为未回答；服务端校验昵称为 1–20 字符，忽略旧客户端提交的新备注。
 - **微信头像与昵称**：登录和资料填写各自可选。「我的」可从相册上传头像，也可用微信 `chooseAvatar` 选择当前微信头像。后端只保存归一化的小头像，已加入同一表的成员能在统计表卡片、详情成员列表、逐日列表及浮窗看到。头像可替换、移除。昵称用原生 `type="nickname"` 或手动填写，确认后对同表成员可见。
@@ -48,4 +50,5 @@
   - **加载条件。** `supabase-client.ts` 的 `loadEnv()` 在已经加载过，或 Supabase URL 与匿名密钥均已设置时会提前返回。数据库能连通不代表微信凭据和服务端密钥均已加载。
   - **约定**：`loadPlatformEnv()` 只补齐**未定义**（`undefined`）的键，空字符串视为调用方显式设置（后端测试用它模拟缺凭据），不要改成 falsy 判断。
   - **登录排查。** 按 [微信登录实现](server/src/polls/wechat-login.ts) 核对响应文案。400 可能是本地参数校验或微信返回失效码，503 也可能来自网络或微信上游，不能单凭状态码判断凭据是否注入。详见 [平台环境核验](TRAE接棒.md#平台环境核验)。
+  - **日志判读。** 五个必要变量都由平台注入时不产生 `platform_env_load`（未启动 Python），不能据此判断变量缺失。`business_request` 只记录首个业务请求和 ≥500ms 的慢请求，日志里没有某次请求不代表未发生。
 - **T6 提审前合规待办**：MP 后台隐私指引需声明可选登录使用的微信账号标识、用户主动选用的云端头像、昵称、日期标注及历史备注的用途、存储期限和联系方式。配置后端 HTTPS `request` 与 `downloadFile` 合法域名，按实际 AppID `wxaac13a36f4640254` 核对类目、备案及隐私指引生效状态，并用真机验收游客、原生分享、登录和资料填写。
