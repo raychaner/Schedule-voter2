@@ -136,5 +136,6 @@ PR #1 在 d65092d 的登录修复基础上增加了建表事务。更新此版�
 
 - **表结构与事务**：按本文件开头两步执行，确认业务四表保持 RLS 开启且无 policy，前端 bundle 无 Supabase URL、数据库凭据或微信 AppSecret。
 - **服务端环境变量**：由官方模板 `server/src/storage/database/supabase-client.ts` 的 `loadEnv()` 从平台环境（`coze_workload_identity`）加载 `COZE_SUPABASE_URL`、`COZE_SUPABASE_SERVICE_ROLE_KEY` 等。`WECHAT_APP_ID` 与 `WECHAT_APP_SECRET` 也配置在服务端。微信接口见 [小程序登录](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html) 与 [code2Session](https://developers.weixin.qq.com/miniprogram/dev/server/API/user-login/api_code2session.html)。
-- **微信构建与部署**：部署配置 `.coze` 的 `[deploy]` 走 `deploy_build.sh`（执行 `pnpm build`：含 H5、weapp、tt 与 `server` 构建）和 `deploy_run.sh`（启动 `server/dist/main.js`，监听 `5000`）。`pnpm build:weapp` 打小程序包时，平台通过 `PROJECT_DOMAIN` 或 `COZE_PROJECT_DOMAIN_DEFAULT` 注入后端 API 域名；若本地自行打包用于真机，需显式设置 `PROJECT_DOMAIN=https://<后端域名>`。
+- **微信构建与部署**。2027-01-02 的平台日志显示 `build_wechatmini` 和 `image` 分开执行。后端镜像的 `deploy_build.sh` 运行 `pnpm validate` 和 `pnpm build:server`，检查 `deploy_run.sh` 所需的 `server/dist/main.js`，启动端口为 `5000`。不要在镜像阶段调用全量 `pnpm build` 或拉取前端域名。
+- **小程序包核验**。远程微信和 TT 构建仍要求 `PROJECT_DOMAIN` 或 `COZE_PROJECT_DOMAIN_DEFAULT` 提供后端 HTTPS origin。本地真机打包可显式指定 `PROJECT_DOMAIN=https://<后端域名>`。平台打包成功不代表已接入正式后端，需核对实际微信包的请求目标。TRAE AI 只做代码修改和本地验证，部署由用户手动操作。
 - **提审前核对**：在实际 AppID 下按本文件验收步骤核对核心游客流程、真实微信登录、原生分享、隐私指引生效、后端合法域名、类目与备案。

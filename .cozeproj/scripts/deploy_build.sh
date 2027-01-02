@@ -17,9 +17,7 @@ export COZE_WORKSPACE_PATH
 cd "${COZE_WORKSPACE_PATH}"
 if [ -f "./.cozeproj/scripts/init_env.sh" ]; then
     echo "⚙️ Initializing environment..."
-    # 必须 source：子 shell 的 export 传不回本进程，构建拿不到后端域名。
-    # 使用 bash 执行，确保即使没有 x 权限也能跑
-    source ./.cozeproj/scripts/init_env.sh
+    bash ./.cozeproj/scripts/init_env.sh
 else
     echo "⚠️ Warning: init_env.sh not found, skipping environment init."
 fi
@@ -29,7 +27,12 @@ if [[ "${COZE_TARO_LOCAL_MIRROR:-}" != "1" ]]; then
     bash "$ROOT_DIR/.cozeproj/scripts/prepare-node-modules.sh" --prefer-frozen-lockfile --prefer-offline
 fi
 
-echo "Building the Taro project..."
-pnpm build
-
-echo "Build completed successfully! Assets are in /dist"
+# 平台另有 build_wechatmini 任务。镜像只运行 NestJS，不依赖小程序打包时的后端域名。
+echo "Validating sources and building the API server..."
+pnpm validate
+pnpm build:server
+if [[ ! -s server/dist/main.js ]]; then
+    echo "Missing server/dist/main.js required by deploy_run.sh." >&2
+    exit 1
+fi
+echo "Backend image build completed: server/dist/main.js"
