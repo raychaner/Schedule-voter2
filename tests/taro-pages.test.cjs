@@ -20,7 +20,10 @@ const reactHooks = {
     if (!(i in h.slots)) h.slots[i] = { current: initial }
     return h.slots[i]
   },
-  useEffect() { active.cursor++ },
+  useEffect(effect) {
+    const h = active, i = h.cursor++
+    if (h.effects && !(i in h.effects)) h.effects[i] = effect()
+  },
   useMemo(factory) { active.cursor++; return factory() },
   forwardRef(render) { return render },
 }
@@ -70,8 +73,10 @@ const Results = require('../src/pages/results/index.tsx').default
 const { home, polls, identity, dataMode, isValidJoinCode } = require('../src/services/poll.ts')
 Module._load = originalLoad
 
-function mount(page) {
+function mount(page, runMountEffects = false) {
   const h = {
+    effects: runMountEffects ? [] : null,
+    unmount() { h.effects?.forEach(cleanup => cleanup?.()) },
     slots: [],
     cursor: 0,
     render() {
@@ -855,7 +860,7 @@ test('home shows cached cards during refresh and drops them when the session exp
   } finally { Object.assign(home, original) }
 })
 
-test('remote home restores a legacy session, caches its summary and clears it on expiration', async () => {
+test('remote home restores a scoped legacy session, caches its summary and clears it on expiration', async () => {
   const { createRemoteRepository } = require('../src/services/remote/repository.ts')
   const key = 'schedule-voter2.guest-token.v1'
   const token = 'a'.repeat(64)
@@ -864,7 +869,7 @@ test('remote home restores a legacy session, caches its summary and clears it on
   const requests = []
   let expired = false
   globalThis.PROJECT_DOMAIN = 'https://example.invalid'
-  taro.setStorageSync(key, token)
+  taro.setStorageSync(key, { token, homeScope: '' })
   taro.request = async ({ url, header }) => {
     const route = new URL(url).pathname
     requests.push(route)
@@ -891,6 +896,7 @@ test('remote home restores a legacy session, caches its summary and clears it on
     assert.deepEqual(requests.slice(1), ['/api/profile/home', '/api/profile/guest', '/api/profile/home'])
   } finally {
     taro.removeStorageSync(key)
+    taro.removeStorageSync('schedule-voter2.session.v2:')
     delete taro.request
     delete globalThis.PROJECT_DOMAIN
   }
@@ -967,4 +973,106 @@ test('WeChat creation opens a persisted poll when the leave alert bridge settles
     taro.getEnv = getEnv
     taro.disableAlertBeforeUnload = disableAlertBeforeUnload
   }
+})
+
+test('returning WeChat profile check survives a failed refresh, only for the same login and only once', async () => {
+  const services = require('../src/services/poll.ts')
+  const original = { mode: services.dataMode, login: identity.linkWechat, home: { ...home }, env: taro.getEnv }
+  const linked = { id: 'existing', nickname: '已有昵称', wechatLinked: true }
+  const guest = { id: 'guest', nickname: '游客' }
+  const setup = h => walk(h.render(), n => n.type?.name === 'ProfileSetup')
+  try {
+    services.dataMode = 'remote'
+    taro.getEnv = () => 'WEAPP'
+    taro.canIUse = () => true
+    taro.requirePrivacyAuthorize = ({ success }) => success()
+    taro.login = async () => ({ code: 'fixture' })
+    identity.linkWechat = async () => ({ status: 'linked', profile: linked, firstLogin: false, conflictCount: 0 })
+    for (const scenario of ['missing', 'complete', 'expired', 'other']) {
+      let stage = 0, expire
+      home.onSessionExpired = fn => { expire = fn; return () => { expire = null } }
+      home.getHome = async () => {
+        if (++stage === 1) return { profile: guest, polls: [] }
+        if (stage === 2) throw Error('offline')
+        const profile = scenario === 'other' ? { ...linked, id: 'other' }
+          : scenario === 'complete' ? { ...linked, avatarRevision: 'image' } : linked
+        return { profile, polls: [] }
+      }
+      const h = mount(Home, true)
+      h.onShow(); await tick()
+      walk(h.render(), n => n.props.className?.startsWith('tab ') && n.props.children?.some?.(c => c.props?.children === '我的')).props.onClick()
+      click(h, 'login-button'); click(h, 'agreement-confirm'); await tick()
+      assert.equal(find(h, 'identity-badge').props.children, '微信已登录')
+      assert.equal(setup(h), undefined)
+      if (scenario === 'expired') {
+        expire()
+        assert.equal(walk(h.render(), n => n.props.className === 'identity-badge'), undefined)
+      }
+      click(h, 'home-retry'); await tick()
+      assert.equal(!!setup(h), scenario === 'missing', scenario)
+      if (setup(h)) { setup(h).props.onClose(); await tick() }
+      h.onShow(); await tick()
+      assert.equal(setup(h), undefined)
+      h.unmount()
+      assert.equal(expire, null)
+    }
+  } finally {
+    services.dataMode = original.mode
+    identity.linkWechat = original.login
+    Object.assign(home, original.home)
+    taro.getEnv = original.env
+    delete taro.login; delete taro.canIUse; delete taro.requirePrivacyAuthorize
+  }
+})
+
+test('create retries reuse a request ID and an expired identity requires explicit confirmation', async () => {
+  const original = { create: polls.create, onExpire: home.onSessionExpired, profile: identity.getProfile, modal: taro.showModal }
+  let expire, confirmed = false
+  const requests = []
+  try {
+    home.onSessionExpired = fn => { expire = fn; return () => { expire = null } }
+    identity.getProfile = async () => ({ id: 'new', nickname: '临时访客' })
+    taro.showModal = async () => ({ confirm: confirmed })
+    polls.create = async input => { requests.push(input); throw Error('response lost') }
+    const h = mount(Create, true)
+    input(h, 'form-input', '测试建表')
+    walk(h.render(), n => n.type?.name === 'CandidateCalendar').props.onToggle('2030-02-11')
+    click(h, 'primary-button'); await tick()
+    click(h, 'primary-button'); await tick()
+    assert.match(requests[0].requestId, /^[A-Za-z0-9_-]{8,80}$/)
+    assert.equal(requests[0].requestId, requests[1].requestId)
+    input(h, 'form-input', '用户改了主题')
+    click(h, 'primary-button'); await tick()
+    assert.notEqual(requests[1].requestId, requests[2].requestId)
+    expire()
+    click(h, 'primary-button'); await tick()
+    assert.equal(requests.length, 3)
+    assert.equal(find(h, 'form-input').props.value, '用户改了主题')
+    confirmed = true
+    click(h, 'primary-button'); await tick()
+    assert.equal(requests.length, 4)
+    h.unmount()
+  } finally {
+    polls.create = original.create; home.onSessionExpired = original.onExpire
+    identity.getProfile = original.profile; taro.showModal = original.modal
+  }
+})
+
+test('expiry hides the open results page and rejects a pending detail refresh', async () => {
+  const original = { getDetail: polls.getDetail, onExpire: home.onSessionExpired }
+  let expire, finish
+  try {
+    home.onSessionExpired = fn => { expire = fn; return () => { expire = null } }
+    const poll = await polls.getDetail('demo-284910')
+    const h = mount(Results, true)
+    h.onLoad({ id: poll.id }); await tick()
+    assert.ok(find(h, 'poll-title'))
+    polls.getDetail = () => new Promise(resolve => { finish = resolve })
+    h.onShow()
+    expire()
+    finish(poll); await tick()
+    assert.equal(walk(h.render(), n => n.props.className?.includes('poll-title')), undefined)
+    assert.ok(walk(h.render(), n => typeof n.props.children === 'string' && n.props.children.includes('会话已失效')))
+    h.unmount()
+  } finally { polls.getDetail = original.getDetail; home.onSessionExpired = original.onExpire }
 })

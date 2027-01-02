@@ -27,6 +27,7 @@ export const pollWechatSessions = pgTable("poll_wechat_sessions", {
 export const polls = pgTable("polls", {
 	id: varchar("id", { length: 36 }).primaryKey().default(sql`gen_random_uuid()`),
 	code: varchar("code", { length: 6 }).notNull(),
+	createRequestKey: varchar("create_request_key", { length: 64 }),
 	title: varchar("title", { length: 32 }).notNull(),
 	note: varchar("note", { length: 60 }).notNull().default(""),
 	ownerId: varchar("owner_id", { length: 64 }).notNull().references(() => pollProfiles.id),
@@ -38,6 +39,7 @@ export const polls = pgTable("polls", {
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 }, (table) => [
 	uniqueIndex("polls_code_unique").on(table.code),
+	uniqueIndex("polls_create_request_unique").on(table.createRequestKey),
 	index("polls_owner_id_idx").on(table.ownerId),
 	index("polls_is_demo_idx").on(table.isDemo),
 	index("polls_created_at_idx").on(table.createdAt),

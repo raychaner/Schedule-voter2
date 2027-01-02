@@ -15,19 +15,33 @@ const cell = (page, date) => date ? page.locator('#date-' + date) : page.locator
 const snapshot = page => page.evaluate(storageKey => JSON.parse(localStorage.getItem(storageKey)).data, key)
 const owner = (data, id) => data.polls.find(poll => poll.id === id).members.find(member => member.id === data.identity.id)
 
+test.before(async () => {
+  const browser = await chromium.launch({ channel: process.env.H5_BROWSER_CHANNEL || 'msedge', headless: true })
+  try {
+    const page = await browser.newPage({ viewport })
+    await page.route('**/*', staticAsset)
+    await page.goto(base)
+    await page.locator('.poll-card, .home-retry').first().waitFor({ timeout: 10000 })
+    assert.ok(await page.evaluate(k => localStorage.getItem(k) !== null, key),
+      'H5 browser tests require a TARO_APP_DATA_MODE=local build')
+  } finally { await browser.close() }
+})
+
+async function staticAsset(route) {
+  const url = route.request().url()
+  if (!url.startsWith(base)) return route.abort()
+  const pathname = new URL(url).pathname
+  if (pathname.startsWith('/api/')) return route.abort()
+  const file = path.join(build, pathname === '/' ? 'index.html' : pathname)
+  return route.fulfill({ path: file, headers: { 'Cache-Control': 'no-store' } })
+}
+
 async function openContext(t, options = {}) {
   const browser = await chromium.launch({ channel: process.env.H5_BROWSER_CHANNEL || 'msedge', headless: true })
   t.after(() => browser.close())
   const ctx = await browser.newContext({ viewport, locale: 'zh-CN', ...options })
   ctx.setDefaultTimeout(15000)
-  await ctx.route('**/*', async request => {
-    const url = request.request().url()
-    if (!url.startsWith(base)) return request.abort()
-    const pathname = new URL(url).pathname
-    const file = path.join(build, pathname === '/' ? 'index.html' : pathname)
-    if (pathname === '/') return request.fulfill({ path: file, headers: { 'Cache-Control': 'no-store' } })
-    return request.fulfill({ path: file })
-  })
+  await ctx.route('**/*', staticAsset)
   return ctx
 }
 

@@ -101,6 +101,7 @@ export default defineConfig<'vite'>(async (merge, _env) => {
     plugins: ['@tarojs/plugin-generator', ...buildMiniCIPluginConfig()],
     defineConstants: {
       PROJECT_DOMAIN: JSON.stringify(buildSettings.domain),
+      LEGACY_SESSION_ORIGIN: JSON.stringify(process.env.LEGACY_SESSION_ORIGIN?.trim() || ''),
       TARO_ENV: JSON.stringify(process.env.TARO_ENV),
       TARO_APP_DATA_MODE: JSON.stringify(buildSettings.mode),
     },

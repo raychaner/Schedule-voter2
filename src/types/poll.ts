@@ -5,6 +5,9 @@ export type DateNotes = Record<string, string>
 export const DATE_NOTE_LIMIT = 60
 
 export class PollConflictError extends Error {}
+export class SessionExpiredError extends Error {
+  constructor() { super('会话已失效，请重新确认身份后再操作') }
+}
 
 export interface MemberAvatar { memberId: string; revision: string }
 
@@ -48,6 +51,7 @@ export interface PollListItem {
 }
 
 export interface CreatePollInput {
+  requestId?: string
   title: string
   note?: string
   candidateDates: string[]
@@ -84,6 +88,7 @@ export interface PollRepository {
 export interface LocalIdentity { id: string; nickname: string; wechatLinked?: boolean; avatarRevision?: string }
 export interface HomeSnapshot { profile: LocalIdentity; polls: PollListItem[] }
 export interface HomeRepository {
+  onSessionExpired?(listener: () => void): () => void
   getCachedHome?(): HomeSnapshot | undefined
   getHome(onSessionExpired?: () => void): Promise<HomeSnapshot>
 }

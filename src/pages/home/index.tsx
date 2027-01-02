@@ -53,6 +53,7 @@ function HomePageContent() {
   const [loginError, setLoginError] = useState("")
   const [policy, setPolicy] = useState<PolicyKey | null>(null)
   const [setupOpen, setSetupOpen] = useState(false)
+  const pendingSetup = useRef<string | null>(null)
   const canLogin = dataMode === "remote" && Taro.getEnv() === Taro.ENV_TYPE.WEAPP
   const canSetAvatar = canLogin && wechatSignedIn && !!identity.updateAvatar
   const canChooseAvatar = canSetAvatar && Taro.canIUse("button.open-type.chooseAvatar")
@@ -65,9 +66,17 @@ function HomePageContent() {
   const [renaming, setRenaming] = useState(false)
   const renameLock = useRef(false)
   const listRequest = useRef(0)
+  const sessionRevision = useRef(0)
   const stats = profileCounts(items)
 
   useEffect(() => () => { ++listRequest.current }, [])
+  useEffect(() => home.onSessionExpired?.(() => {
+    ++sessionRevision.current
+    clearHome()
+    setJoinOpen(false); setNicknameOpen(false); setNicknameDraft("")
+    setAgreementOpen(false); setAcceptedTerms(false); setLoginError("")
+    setLoadError(true)
+  }), [])
   async function reloadPolls() {
     const request = ++listRequest.current
     setLoading(true); setLoadError(false)
@@ -76,11 +85,15 @@ function HomePageContent() {
         if (request === listRequest.current) clearHome()
       })
       if (request !== listRequest.current) return
+      setLoadError(false)
       setItems(all)
       setHasSnapshot(true)
       showProfileSession(profile.wechatLinked === true, profile.avatarRevision)
       if (!renameLock.current) setNickname(profile.nickname)
-      return profile
+      const checkId = pendingSetup.current
+      pendingSetup.current = null
+      if (checkId && checkId === profile.id && profile.wechatLinked &&
+        (!profile.avatarRevision || profile.nickname === "临时访客")) setSetupOpen(true)
     } catch {
       if (request === listRequest.current) setLoadError(true)
     } finally { if (request === listRequest.current) setLoading(false) }
@@ -90,6 +103,7 @@ function HomePageContent() {
     if (!avatarLock.current) setAvatarRevision(linked ? revision ?? null : null)
   }
   function clearHome() {
+    pendingSetup.current = null
     setHasSnapshot(false); setItems([])
     setWechatSignedIn(false); setAvatarRevision(null); setNickname("临时访客"); setSetupOpen(false)
   }
@@ -150,10 +164,12 @@ function HomePageContent() {
       ++listRequest.current
       clearHome()
       showProfileSession(true, result.profile.avatarRevision); setNickname(result.profile.nickname)
+      const revision = sessionRevision.current
       if (result.conflictCount > 0) await reviewWechatMerge(result.conflictCount)
-      const refreshed = await reloadPolls()
-      if (refreshed?.wechatLinked && (result.firstLogin || !refreshed.avatarRevision || refreshed.nickname === "临时访客")) setSetupOpen(true)
-      else if (!refreshed && result.firstLogin) setSetupOpen(true)
+      if (revision !== sessionRevision.current) return
+      if (result.firstLogin) setSetupOpen(true)
+      else pendingSetup.current = result.profile.id
+      await reloadPolls()
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : "微信登录失败，请重试")
     } finally { sessionLock.current = false; setChangingSession(false) }
@@ -252,7 +268,7 @@ function HomePageContent() {
       <View className="sheet empty-state">{refreshStatus}</View>
     </View> : <View className="main">
       <View className="sheet profile-sheet">
-        {hasSnapshot && refreshStatus}
+        {refreshStatus}
         <View className="identity"><ProfileAvatar name={nickname} path={avatarPath} className="avatar" size={108} fallbackIcon={signedIn ? personTeal : personMuted} />
           <View className="identity-text">
             <View className="identity-title"><Text className="serif profile-name">{nickname}</Text><Text className="identity-badge">{wechatSignedIn ? "微信已登录" : "游客模式"}</Text></View>

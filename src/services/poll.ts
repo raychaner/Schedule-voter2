@@ -23,6 +23,7 @@ const repository: PollRepository & IdentityRepository & HomeRepository = dataMod
 
 export const polls: PollRepository = repository
 export const home: HomeRepository = {
+  onSessionExpired: repository.onSessionExpired,
   getCachedHome: repository.getCachedHome,
   getHome: repository.getHome,
 }

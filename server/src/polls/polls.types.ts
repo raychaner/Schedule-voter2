@@ -63,6 +63,7 @@ export interface PollDetail extends PollListItem {
 }
 
 export interface CreatePollInput {
+  requestId?: string
   title: string
   note: string
   candidateDates: string[]

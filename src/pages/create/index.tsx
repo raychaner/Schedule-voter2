@@ -6,7 +6,8 @@ import { CandidateCalendar } from "../../components/candidate-calendar"
 import { ReleaseConfigError } from "../../components/release-config-error"
 import { backToHome, disableNativeLeaveAlert } from "../../services/platform/navigation"
 import { LocalWriteUnavailableError } from "../../services/local/storage-adapter"
-import { polls, releaseDemoBlocked } from "../../services/poll"
+import { home, identity, polls, releaseDemoBlocked } from "../../services/poll"
+import { PollConflictError, SessionExpiredError } from "../../types/poll"
 import { applyMonthShortcut, buildCalendar, currentMonth, selectedDateChips, shiftMonth, shortcutState, toggleDate, type MonthShortcut } from "../../utils/calendar"
 import { validateCreatePoll } from "../../utils/create"
 import left from "../../assets/icons/left-muted.svg"
@@ -24,6 +25,12 @@ const topics = [
 ]
 const months = Array.from({ length: 12 }, (_, i) => i + 1)
 
+function createRequestId() {
+  // Only for retry deduplication. The authenticated session determines ownership.
+  const suffix = () => Math.random().toString(36).slice(2)
+  return [Date.now().toString(36), suffix(), suffix()].join("-")
+}
+
 export default function CreatePage() {
   return releaseDemoBlocked ? <ReleaseConfigError /> : <CreatePageContent />
 }
@@ -40,6 +47,12 @@ function CreatePageContent() {
   const [savedId, setSavedId] = useState("")
   const saveLock = useRef(false)
   const savedIdRef = useRef("")
+  const attempt = useRef<{ draft: string; requestId: string } | null>(null)
+  const needsIdentityCheck = useRef(false)
+  useEffect(() => home.onSessionExpired?.(() => {
+    needsIdentityCheck.current = true
+    setSubmitError("会话已失效，重新生成前请确认身份")
+  }), [])
   const dirty = !!(title || selectedDates.length) && !savedId
   const locked = saving || !!savedId
   const cells = buildCalendar(year, month, selectedDates)
@@ -81,11 +94,27 @@ function CreatePageContent() {
       if (validationError) { void Taro.showToast({ title: validationError, icon: "none" }); return }
       saveLock.current = true; setSaving(true)
       try {
-        const poll = await polls.create(input)
+        if (needsIdentityCheck.current) {
+          const profile = await identity.getProfile()
+          const confirmed = await Taro.showModal({
+            title: "原会话已失效",
+            content: `当前身份为${profile.wechatLinked ? "微信用户" : "游客"}「${profile.nickname}」。是否使用这个身份新建统计表？`,
+            confirmText: "确认新建", cancelText: "取消",
+          })
+          if (!confirmed.confirm) { saveLock.current = false; setSaving(false); return }
+          needsIdentityCheck.current = false
+        }
+        const draft = JSON.stringify(input)
+        if (attempt.current?.draft !== draft) {
+          attempt.current = { draft, requestId: createRequestId() }
+        }
+        const poll = await polls.create({ ...input, requestId: attempt.current.requestId })
         savedIdRef.current = poll.id; setSavedId(poll.id)
       } catch (error) {
         saveLock.current = false; setSaving(false)
-        const message = error instanceof LocalWriteUnavailableError ? error.message : "生成失败，已保留填写内容，请重试"
+        if (error instanceof SessionExpiredError) needsIdentityCheck.current = true
+        const message = error instanceof LocalWriteUnavailableError || error instanceof SessionExpiredError
+          ? error.message : error instanceof PollConflictError ? "该统计表可能已修改，请返回首页查看" : "未能确认生成结果，请保留原内容重试"
         setSubmitError(message)
         void Taro.showToast({ title: "生成失败，已保留填写内容", icon: "none" })
         return
