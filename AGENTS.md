@@ -19,6 +19,13 @@
 - 每次修改并准备交付小程序前端源码、样式或配置后，在项目根目录运行 `corepack pnpm build:weapp`，确认成功更新 `project.config.json` 指定的本工作区 `dist/`。微信开发者工具的「编译」用于加载 Taro 已生成的产物；在开发者工具可用时重新编译并复验本次改动，涉及布局或交互时检查对应界面的实际显示和操作。若构建或模拟器复验受阻，在交付时说明具体情况。`dist/` 作为本地产物保留，不提交 Git。
 - 平台侧运行/预览：根 `.coze` 为单层结构（`[subprojects].path = ["."]`），`project_type = "miniprogram"`，`sub_id = "d2adfc14"`；预览走 `.cozeproj/scripts/dev_run.sh`（`coze dev` 触发，H5 对外 5000、NestJS 内部 3000，重启只用 `coze dev`）；`.preview` 固定 `expose_port = 5000`，已加入 `.gitignore`；部署 `[deploy]` 指向 `deploy_build.sh`/`deploy_run.sh`（`kind = "miniprogram"` + `backend.enabled = true`，服务端口固定 5000）。
 
+## TRAE 部署与验收
+
+- **只由用户本人在 TRAE 部署菜单点击部署。** Codex 和 TRAE AI 可审查、修改代码、构建、测试、分析日志并列出待核对项。不得通过界面、`coze deploy`、API 或其他自动化发起或重试部署、上传微信包、提审或发布，也不得委托其他 AI 执行。同步 GitHub 代码不代表授权部署。部署可能自动提交微信审核。
+- **分开构建。** 本项目的 `build_wechatmini` 与 `image` 并行运行。微信包由前者构建。后端镜像的 `deploy_build.sh` 安装依赖后执行 `pnpm validate`、`pnpm build:server`，检查 `server/dist/main.js`，由 `deploy_run.sh` 在端口 5000 启动。镜像无需前端域名，不要在此执行全量 `pnpm build` 重复打包。
+- **按阶段核对变量。** 分别确认开发预览、小程序构建、镜像构建和服务运行时能获取哪些变量。使用平台 SDK 时核对适用阶段及文档依据，保留服务启动时的 `loadPlatformEnv()`。不要从变量名推断正式域名、写死预览地址或切到 `local` 绕过远程包的 HTTPS 校验。
+- **排查与回归。** 先找失败任务的首个有效报错，对比最近成功部署的提交。构建入口或校验变更后，复验无前端域名时镜像能构建、远程小程序打包会拒绝缺失或非法域名（见 [构建测试](tests/taro-build.test.cjs)）。分开记录本地测试、平台部署、微信提审、审核结果和真机验收。最近成功记录见 [开发进度](开发进度.md)。
+
 ## 后端与数据模式（T5 已接入）
 
 - **数据模式开关**：全局编译常量 `TARO_APP_DATA_MODE` 由 `config/index.ts` 统一通过 `config/build-settings.cjs` 注入。所有 Taro 构建入口默认 `remote`（含 pack、微信直接构建、watch）；只有显式设置 `TARO_APP_DATA_MODE=local` 才构建本地演示版。远程微信/TT 构建必须提供有效的 HTTPS 后端 origin（`PROJECT_DOMAIN` 或 `COZE_PROJECT_DOMAIN_DEFAULT`），缺失或非法直接构建失败；部署脚本拒绝 local。运行时微信正式版（或无法验证为开发/体验版）禁止启用本地演示仓库，错误包显示配置错误。已编译的远程模式不读取本地演示快照 `schedule-voter2.local.v1`；本地演示版无微信登录按钮。Node 未编译测试仍默认 local-demo。
@@ -36,11 +43,8 @@
 - **沙箱内无微信开发者工具**：本环境找不到 `wechat-devtools`，微信模拟器复验无法在此完成。微信端行为改用 `tests/weapp-runtime.test.cjs` 以 wx 风格存储与请求层覆盖（含跨域隔离、缓存重启、分享入表、刷新失败重试及会话过期），并在交付时说明需在开发者工具复验的具体步骤。
   - **踩坑**：`src/services/poll.ts` 在模块加载时就按 `TARO_APP_DATA_MODE` 选定仓库，测试里事后赋值 `services.dataMode` 无效；必须先设 `globalThis.TARO_APP_DATA_MODE` 再 require。mock `@tarojs/taro` 需返回 `{ __esModule: true, default: taro }`，否则 `import Taro from` 拿到 undefined。
 
-- **平台环境变量不会自动进入进程 env**：`server/src/platform-env.ts` 的 `loadPlatformEnv()` 在服务启动时调用（`server/src/main.ts`），并被 `wechat-login.ts` 再次兜底调用，通过 `coze_workload_identity` 把平台项目变量写入 `process.env`。
+- **服务启动时补齐平台变量**。本项目曾遇到平台变量未自动进入进程的情况。`server/src/main.ts` 调用 `server/src/platform-env.ts` 的 `loadPlatformEnv()`，微信登录时再次兜底，通过 `coze_workload_identity` 读取项目变量。
   - **踩坑**：官方 `supabase-client.ts` 的 `loadEnv()` 在 `COZE_SUPABASE_URL` 已存在时会直接 return，因此 `WECHAT_APP_ID` / `WECHAT_APP_SECRET` 与 `COZE_SUPABASE_SERVICE_ROLE_KEY` 都读不到，微信登录会退化成 503。
   - **约定**：`loadPlatformEnv()` 只补齐**未定义**（`undefined`）的键，空字符串视为调用方显式设置（后端测试用它模拟缺凭据），不要改成 falsy 判断。
   - **验证方式**：带 `Authorization: Bearer` 调 `POST /api/profile/wechat`，若返回 400「微信登录凭证已失效」说明凭据已生效、请求真实到达微信 `code2Session`；返回 503「微信登录暂不可用」说明凭据未注入。
-- **部署（`coze deploy`）需带认证**：`export COZE_API_TOKEN="$COZE_WORKLOAD_API_TOKEN"` 后 `coze deploy auth status` 才会显示已登录；否则报 `AUTH_REQUIRED`。
-  - **踩坑**：CLI 会把上传会话写进项目根 `.coze-deploy-upload.json`（含包大小与幂等键）。中途改代码导致包大小变化时，下次部署会以 `PRE_DEPLOY_SOURCE_CHANGED` 拒绝，需先删除该文件重建会话。该文件属临时产物，已加入 `.gitignore`。
-  - **已知阻塞**：平台以 `business_code 130000007`「项目 Owner 积分不足，无法部署」拒绝 `pre_upload`，且 `deploy_app/list` 显示该项目从未创建过部署应用。这是账户额度问题，不是代码或 `.coze` 配置问题。
 - **T6 提审前合规待办**：MP 后台隐私指引需声明可选登录使用的微信账号标识、用户主动选用的云端头像、昵称、日期标注及历史备注的用途、存储期限和联系方式。配置后端 HTTPS `request` 与 `downloadFile` 合法域名，按实际 AppID `wxaac13a36f4640254` 核对类目、备案及隐私指引生效状态，并用真机验收游客、原生分享、登录和资料填写。
