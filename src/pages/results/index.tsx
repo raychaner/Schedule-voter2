@@ -4,8 +4,9 @@ import Taro, { useDidShow, useLoad, useShareAppMessage } from "@tarojs/taro"
 import { ScheduleButton, ScheduleHeader, ScheduleInput } from "../../components/schedule-ui"
 import { CandidateCalendar } from "../../components/candidate-calendar"
 import { ProfileAvatar, memberAvatarPath } from "../../components/profile-avatar"
+import { ReleaseConfigError } from "../../components/release-config-error"
 import { backToHome, disableNativeLeaveAlert, navigationMetrics } from "../../services/platform/navigation"
-import { polls, dataMode, isValidJoinCode } from "../../services/poll"
+import { polls, dataMode, isValidJoinCode, releaseDemoBlocked } from "../../services/poll"
 import { PollConflictError, type DateAnswers, type PollDetail } from "../../types/poll"
 import { buildCalendar, currentMonth, shiftMonth, toggleDate, WEEKDAYS } from "../../utils/calendar"
 import { getRecommendations, nextAnswer, ownAnswers, resultMonths, sameAnswers, summarizeDates, previewPolicy, type ResultMode, type ResultFilter, type DateSummary } from "../../utils/results"
@@ -53,6 +54,10 @@ function openPopoverAbove(key: string, event: CommonEvent) {
 }
 
 export default function ResultsPage() {
+  return releaseDemoBlocked ? <ReleaseConfigError /> : <ResultsPageContent />
+}
+
+function ResultsPageContent() {
   const [id, setId] = useState("")
   const [inviteCode, setInviteCode] = useState("")
   const [poll, setPoll] = useState<PollDetail | null>(null)

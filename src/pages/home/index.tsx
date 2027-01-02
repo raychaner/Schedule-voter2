@@ -5,7 +5,8 @@ import Taro, { useDidShow } from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { PollCard } from "../../components/poll-card"
 import { ProfileAvatar } from "../../components/profile-avatar"
-import { home, polls, identity, isValidJoinCode, dataMode } from "../../services/poll"
+import { ReleaseConfigError } from "../../components/release-config-error"
+import { home, polls, identity, isValidJoinCode, dataMode, releaseDemoBlocked } from "../../services/poll"
 import { chooseAvatarUpload, readAvatarUpload } from "../../services/platform/wechat-avatar"
 import { openWechatPrivacy, requireWechatPrivacy } from "../../services/platform/wechat-privacy"
 import { profileCounts } from "../../utils/home"
@@ -25,6 +26,10 @@ import { ProfileSetup } from "./profile-setup"
 import "./index.css"
 
 export default function HomePage() {
+  return releaseDemoBlocked ? <ReleaseConfigError /> : <HomePageContent />
+}
+
+function HomePageContent() {
   const [cachedHome] = useState(() => home.getCachedHome?.())
   const [tab, setTab] = useState<"polls" | "profile">("polls")
   const [items, setItems] = useState<PollListItem[]>(cachedHome?.polls ?? [])

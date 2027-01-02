@@ -71,7 +71,19 @@ const { home, polls, identity, dataMode, isValidJoinCode } = require('../src/ser
 Module._load = originalLoad
 
 function mount(page) {
-  const h = { slots: [], cursor: 0, render() { active = h; h.cursor = 0; h.tree = page(); active = null; return h.tree } }
+  const h = {
+    slots: [],
+    cursor: 0,
+    render() {
+      active = h
+      h.cursor = 0
+      let tree = page()
+      while (typeof tree?.type === 'function') tree = tree.type(tree.props)
+      active = null
+      h.tree = tree
+      return tree
+    },
+  }
   h.render()
   return h
 }
@@ -92,6 +104,21 @@ function tick() { return new Promise(resolve => setImmediate(resolve)) }
 async function saveCurrent(repo, id, answers, notes) {
   return repo.saveAnswers(id, answers, notes, (await repo.getDetail(id))?.answerVersion)
 }
+
+test('all WeChat routes show the release configuration error without mounting the business page', () => {
+  const services = require('../src/services/poll.ts')
+  const original = services.releaseDemoBlocked
+  try {
+    services.releaseDemoBlocked = true
+    for (const page of [Home, Create, Results]) {
+      const h = mount(page)
+      assert.match(find(h, 'empty-state').props.children.props.children, /版本配置错误/)
+      assert.equal(h.cursor, 0)
+      assert.equal(h.onShow, undefined)
+      assert.equal(h.onLoad, undefined)
+    }
+  } finally { services.releaseDemoBlocked = original }
+})
 async function editCurrent(repo, id, input) {
   return repo.edit(id, input, (await repo.getDetail(id))?.editVersion)
 }

@@ -3,9 +3,10 @@ import { View, Text, Image, ScrollView } from "@tarojs/components"
 import Taro from "@tarojs/taro"
 import { ScheduleButton, ScheduleInput, ScheduleHeader } from "../../components/schedule-ui"
 import { CandidateCalendar } from "../../components/candidate-calendar"
+import { ReleaseConfigError } from "../../components/release-config-error"
 import { backToHome, disableNativeLeaveAlert } from "../../services/platform/navigation"
 import { LocalWriteUnavailableError } from "../../services/local/storage-adapter"
-import { polls } from "../../services/poll"
+import { polls, releaseDemoBlocked } from "../../services/poll"
 import { applyMonthShortcut, buildCalendar, currentMonth, selectedDateChips, shiftMonth, shortcutState, toggleDate, type MonthShortcut } from "../../utils/calendar"
 import { validateCreatePoll } from "../../utils/create"
 import left from "../../assets/icons/left-muted.svg"
@@ -24,6 +25,10 @@ const topics = [
 const months = Array.from({ length: 12 }, (_, i) => i + 1)
 
 export default function CreatePage() {
+  return releaseDemoBlocked ? <ReleaseConfigError /> : <CreatePageContent />
+}
+
+function CreatePageContent() {
   const [title, setTitle] = useState("")
   const [{ year, month }, setMonth] = useState(currentMonth)
   const [yearPicker, setYearPicker] = useState(year)
