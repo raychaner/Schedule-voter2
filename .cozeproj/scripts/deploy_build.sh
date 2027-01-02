@@ -17,8 +17,9 @@ export COZE_WORKSPACE_PATH
 cd "${COZE_WORKSPACE_PATH}"
 if [ -f "./.cozeproj/scripts/init_env.sh" ]; then
     echo "⚙️ Initializing environment..."
+    # 必须 source：子 shell 的 export 传不回本进程，构建拿不到后端域名。
     # 使用 bash 执行，确保即使没有 x 权限也能跑
-    bash ./.cozeproj/scripts/init_env.sh
+    source ./.cozeproj/scripts/init_env.sh
 else
     echo "⚠️ Warning: init_env.sh not found, skipping environment init."
 fi
