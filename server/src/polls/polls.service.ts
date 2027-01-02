@@ -4,6 +4,7 @@ import { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../storage/database/supabase-client'
 import { exchangeWechatCode } from './wechat-login'
 import { prepareAvatar } from './poll-avatar'
+import { measureDbCall } from '../request-metrics'
 import {
   CreatePollInput,
   DateAnswers,
@@ -20,6 +21,10 @@ import {
 const ANSWER_STATUSES = ['free', 'tentative', 'busy'] as const
 const DEFAULT_NICKNAME = '临时访客'
 const PAGE_SIZE = 1000
+const POLL_COLUMNS = 'id,code,title,owner_id,is_demo,candidate_dates,date_tags,edit_version,created_at'
+const MEMBER_COLUMNS = 'id,poll_id,member_id,nickname,answers,answer_version,created_at'
+type DetailRows = { poll: PollRow; members: PollMemberRow[] }
+type SaveFailure = { status: 'missing' | 'forbidden' | 'conflict' | 'invalid' }
 
 function daysInMonth(year: number, month: number): number {
   if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28
@@ -62,17 +67,38 @@ function guestTokenHash(token: string): string {
 
 @Injectable()
 export class PollsService {
+  // This instance is server-only. Never set a user session or bearer token on it.
+  private serviceClient?: SupabaseClient
+  private readonly missingUntil = new Map<string, number>()
+
   private client(): SupabaseClient {
-    return getSupabaseClient()
+    return this.serviceClient ??= getSupabaseClient()
   }
 
-  private async run<T>(query: PromiseLike<{ data: T; error: any }>): Promise<T> {
-    const { data, error } = await query
-    if (error) {
-      if (error.code === '23505') throw new ConflictException('数据已被其他请求修改，请刷新后重试')
-      throw new Error(error.message || '数据库操作失败')
-    }
+  private async run<T>(query: PromiseLike<{ data: T; error: { code: string } | null }>): Promise<T> {
+    const { data, error } = await measureDbCall(query)
+    if (error) this.dbFailure(error.code)
     return data
+  }
+
+  private dbFailure(code: string): never {
+    if (code === '23505') throw new ConflictException('数据已被其他请求修改，请刷新后重试')
+    throw new Error('数据库操作失败')
+  }
+
+  // PostgREST reports PGRST202 before execution when a function is absent from its
+  // schema cache. Only then is it safe to use the previous implementation, even for writes.
+  private async fastRpc<T>(name: string, args: Record<string, unknown>): Promise<T | undefined> {
+    if ((this.missingUntil.get(name) ?? 0) > Date.now()) return undefined
+    const { data, error, status } = await measureDbCall(this.client().rpc(name, args))
+    if (status === 404 && error?.code === 'PGRST202') {
+      this.missingUntil.set(name, Date.now() + 60_000)
+      console.warn('[Database] RPC unavailable, using compatible queries', name)
+      return undefined
+    }
+    if (error) this.dbFailure(error.code)
+    if (data === undefined) throw new Error('数据库响应格式错误')
+    return data as T
   }
 
   async createGuest(): Promise<{ token: string }> {
@@ -86,8 +112,10 @@ export class PollsService {
   }
 
   async findGuest(token: string): Promise<ProfileIdentity | null> {
-    const client = this.client()
     const hash = guestTokenHash(token)
+    const identity = await this.fastRpc<ProfileIdentity | null>('resolve_poll_session', { p_token_hash: hash })
+    if (identity !== undefined) return identity
+    const client = this.client()
     const guest = await this.run(client.from('poll_profiles').select('id, nickname').eq('guest_token_hash', hash).maybeSingle())
     if (guest) return guest
     const session = await this.run(client.from('poll_wechat_sessions').select('profile_id').eq('token_hash', hash).maybeSingle())
@@ -114,6 +142,14 @@ export class PollsService {
   }
 
   async getMemberAvatar(pollId: string, memberId: string, viewerId: string): Promise<Buffer> {
+    const avatar = await this.fastRpc<{ avatar_data: string | null } | null>('read_poll_avatar', {
+      p_profile_id: viewerId, p_poll_id: pollId, p_member_id: memberId,
+    })
+    if (avatar !== undefined) {
+      if (!avatar) throw new NotFoundException('未找到成员头像')
+      if (!avatar.avatar_data) throw new NotFoundException('未设置头像')
+      return Buffer.from(avatar.avatar_data, 'base64')
+    }
     if (!await this.fetchPollRowById(pollId) || !await this.findMembership(pollId, viewerId)) {
       throw new NotFoundException('未找到成员头像')
     }
@@ -191,7 +227,7 @@ export class PollsService {
         const batch = await this.run(
           client
             .from('poll_members')
-            .select('*')
+            .select(MEMBER_COLUMNS)
             .in('poll_id', chunk)
             .order('created_at', { ascending: true })
             .order('id', { ascending: true })
@@ -211,25 +247,25 @@ export class PollsService {
     const rows: PollRow[] = []
     for (let i = 0; i < ids.length; i += 50) {
       const chunk = ids.slice(i, i + 50)
-      const batch = await this.run(client.from('polls').select('*').in('id', chunk))
+      const batch = await this.run(client.from('polls').select(POLL_COLUMNS).in('id', chunk).eq('is_demo', false))
       rows.push(...(batch as PollRow[]))
     }
     return rows
   }
 
   private async fetchPollRowById(id: string): Promise<PollRow | null> {
-    const row = await this.run(this.client().from('polls').select('*').eq('id', id).eq('is_demo', false).maybeSingle())
+    const row = await this.run(this.client().from('polls').select(POLL_COLUMNS).eq('id', id).eq('is_demo', false).maybeSingle())
     return (row as PollRow | null) ?? null
   }
 
-  private async findMembership(pollId: string, profileId: string): Promise<PollMemberRow | null> {
-    return this.run(this.client().from('poll_members').select('*')
+  private async findMembership(pollId: string, profileId: string): Promise<Pick<PollMemberRow, 'id' | 'answer_version'> | null> {
+    return this.run(this.client().from('poll_members').select('id,answer_version')
       .eq('poll_id', pollId).eq('member_id', profileId).maybeSingle())
   }
 
   private async fetchPollRowByCode(code: string): Promise<PollRow | null> {
     const row = await this.run(
-      this.client().from('polls').select('*').eq('code', code).eq('is_demo', false).maybeSingle(),
+      this.client().from('polls').select(POLL_COLUMNS).eq('code', code).eq('is_demo', false).maybeSingle(),
     )
     return (row as PollRow | null) ?? null
   }
@@ -238,7 +274,7 @@ export class PollsService {
     const rows = [...memberRows].sort((a, b) => (a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at.localeCompare(b.created_at)))
     const myRow = rows.find(m => m.member_id === identity.id)
     const members: PollMember[] = rows.map(m => {
-      const avatarRevision = avatars?.get(m.member_id)
+      const avatarRevision = m.avatar_revision ?? avatars?.get(m.member_id)
       return {
         id: m.id,
         name: m.member_id === identity.id ? `${identity.nickname}(我)` : m.nickname,
@@ -251,7 +287,7 @@ export class PollsService {
     const candidateDates = [...p.candidate_dates]
     const mine = members.find(m => m.isMe)
     const owner = rows.find(m => m.member_id === p.owner_id)
-    const ownerAvatar = avatars?.get(p.owner_id)
+    const ownerAvatar = owner?.avatar_revision ?? avatars?.get(p.owner_id)
     const detail: PollDetail = {
       id: p.id,
       code: p.code,
@@ -311,26 +347,31 @@ export class PollsService {
   }
 
   async list(identity: ProfileIdentity): Promise<PollListItem[]> {
+    const home = await this.fastRpc<PollListItem[]>('get_poll_home', { p_profile_id: identity.id })
+    if (home !== undefined) {
+      if (!Array.isArray(home)) throw new Error('统计表列表响应格式错误')
+      return home
+    }
     const client = this.client()
-    const joinedMemberships = await this.run(
-      client.from('poll_members').select('poll_id').eq('member_id', identity.id).order('created_at', { ascending: false }).range(0, PAGE_SIZE - 1),
-    )
-    const joinedIds = (joinedMemberships as { poll_id: string }[]).map(r => r.poll_id)
-    const ownedRows = (await this.run(
-      client.from('polls').select('*').eq('owner_id', identity.id).eq('is_demo', false).order('created_at', { ascending: false }).range(0, PAGE_SIZE - 1),
-    )) as PollRow[]
-    const joinedRows = await this.fetchPollRowsByIds(joinedIds)
-    const byId = new Map<string, PollRow>()
-    for (const p of [...ownedRows, ...joinedRows]) if (!p.is_demo) byId.set(p.id, p)
-    const ordered = [...byId.values()].sort((a, b) => (a.created_at === b.created_at ? b.id.localeCompare(a.id) : b.created_at.localeCompare(a.created_at)))
-    const memberRows = await this.fetchMemberRowsByPollIds(ordered.map(p => p.id))
+    const [joined, owned] = await Promise.all([
+      this.run(client.from('poll_members').select('poll_id').eq('member_id', identity.id)
+        .order('created_at', { ascending: false }).range(0, PAGE_SIZE - 1)),
+      this.run(client.from('polls').select(POLL_COLUMNS).eq('owner_id', identity.id).eq('is_demo', false)
+        .order('created_at', { ascending: false }).range(0, PAGE_SIZE - 1)),
+    ])
+    const ownedIds = new Set((owned ?? []).map(p => p.id))
+    const others = await this.fetchPollRowsByIds((joined ?? []).map(r => r.poll_id).filter(id => !ownedIds.has(id)))
+    const ordered = [...(owned ?? []), ...others].sort((a, b) => (a.created_at === b.created_at ? b.id.localeCompare(a.id) : b.created_at.localeCompare(a.created_at)))
+    const [memberRows, avatars] = await Promise.all([
+      this.fetchMemberRowsByPollIds(ordered.map(p => p.id)),
+      this.fetchAvatarRevisions(ordered.map(p => p.owner_id)),
+    ])
     const grouped = new Map<string, PollMemberRow[]>()
     for (const m of memberRows) {
       const list = grouped.get(m.poll_id) ?? []
       list.push(m)
       grouped.set(m.poll_id, list)
     }
-    const avatars = await this.fetchAvatarRevisions(ordered.map(p => p.owner_id))
     return ordered.map(p => this.toListItem(p, grouped.get(p.id) ?? [], identity, avatars))
   }
 
@@ -362,9 +403,18 @@ export class PollsService {
     return this.toListItem(p, memberRows, identity)
   }
 
-  private async joinPoll(code: string, identity: ProfileIdentity): Promise<PollRow | null> {
+  private detailFromRows(result: DetailRows, identity: ProfileIdentity, avatars?: ReadonlyMap<string, string>): PollDetail {
+    if (!result?.poll || result.poll.is_demo || !Array.isArray(result.members)
+      || !result.members.some(row => row.member_id === identity.id)
+      || result.members.some(row => row.poll_id !== result.poll.id)) throw new Error('统计表详情响应格式错误')
+    return this.buildDetail(result.poll, result.members, identity, avatars)
+  }
+
+  async joinDetail(code: string, identity: ProfileIdentity): Promise<PollDetail | null> {
     this.assertCodeRateLimit(identity.id)
     if (!/^\d{6}$/.test(code)) return null
+    const joined = await this.fastRpc<DetailRows | null>('join_poll_detail', { p_profile_id: identity.id, p_code: code })
+    if (joined !== undefined) return joined && this.detailFromRows(joined, identity)
     const p = await this.fetchPollRowByCode(code)
     if (!p) return null
     await this.run(this.client().from('poll_members').upsert({
@@ -372,17 +422,7 @@ export class PollsService {
       member_id: identity.id,
       nickname: identity.nickname,
     }, { onConflict: 'poll_id,member_id', ignoreDuplicates: true }))
-    return p
-  }
-
-  async join(code: string, identity: ProfileIdentity): Promise<PollListItem | null> {
-    const p = await this.joinPoll(code, identity)
-    return p ? this.toListItem(p, await this.fetchMemberRowsByPollIds([p.id]), identity) : null
-  }
-
-  async joinDetail(code: string, identity: ProfileIdentity): Promise<PollDetail | null> {
-    const p = await this.joinPoll(code, identity)
-    return p ? this.loadDetail(p, identity) : null
+    return this.loadDetail(p, identity)
   }
 
   async findById(id: string, identity: ProfileIdentity): Promise<PollListItem | null> {
@@ -393,6 +433,8 @@ export class PollsService {
   }
 
   async getDetail(id: string, identity: ProfileIdentity): Promise<PollDetail | null> {
+    const detail = await this.fastRpc<DetailRows | null>('read_poll_detail', { p_profile_id: identity.id, p_poll_id: id })
+    if (detail !== undefined) return detail && this.detailFromRows(detail, identity)
     const p = await this.fetchPollRowById(id)
     if (!p || !await this.findMembership(id, identity.id)) return null
     return this.loadDetail(p, identity)
@@ -403,7 +445,7 @@ export class PollsService {
     return this.buildDetail(p, rows, identity, await this.fetchAvatarRevisions(rows.map(row => row.member_id)))
   }
 
-  async create(input: CreatePollInput, identity: ProfileIdentity): Promise<PollListItem> {
+  async create(input: CreatePollInput, identity: ProfileIdentity): Promise<PollDetail> {
     if (!isRecord(input)) throw new BadRequestException('参数格式无效')
     const error = this.validateCreateInput(input, input.candidateDates)
     if (error) throw new BadRequestException(error)
@@ -416,20 +458,25 @@ export class PollsService {
     const dates = [...new Set(input.candidateDates)].sort()
     const client = this.client()
     for (let attempt = 0; attempt < 10; attempt++) {
-      const result = await client.rpc('create_poll_once', {
+      const result = await measureDbCall(client.rpc('create_poll_once', {
         p_owner_id: identity.id,
         p_request_key: key,
         p_code: String(randomInt(100000, 1000000)),
         p_title: input.title.trim(),
         p_dates: dates,
-      })
+      }))
       if (result.error) {
         if (result.error.code === '23505') continue
-        throw new Error(result.error.message)
+        this.dbFailure(result.error.code)
       }
       if (result.data?.status === 'conflict') throw new ConflictException('该创建请求已用于其他内容，请先查看我的统计表')
       if (!result.data?.poll || !Array.isArray(result.data.members)) throw new Error('未能确认建表结果')
-      return this.toListItem(result.data.poll, result.data.members, identity)
+      // create_poll_once predates avatar revisions. A replay can include other members.
+      const members: PollMemberRow[] = result.data.members
+      const avatars = members.length > 1
+        ? await this.fetchAvatarRevisions(members.map(m => m.member_id))
+        : identity.avatarRevision ? new Map([[identity.id, identity.avatarRevision]]) : undefined
+      return this.detailFromRows(result.data, identity, avatars)
     }
     throw new Error('暂时无法生成编号，请稍后再试')
   }
@@ -450,6 +497,26 @@ export class PollsService {
     expectedVersion: string | undefined,
     identity: ProfileIdentity,
   ): Promise<PollDetail> {
+    if (!isRecord(answers)) throw new BadRequestException('日期或标注状态无效')
+    const removingAnswer = !Object.keys(answers).length && isRecord(notes) && !Object.keys(notes).length
+    const saved = await this.fastRpc<DetailRows | SaveFailure>('save_poll_answers', {
+      p_profile_id: identity.id, p_poll_id: id, p_answers: answers,
+      p_expected_version: typeof expectedVersion === 'string' ? expectedVersion : null,
+      p_remove_notes: removingAnswer,
+    })
+    if (saved !== undefined) {
+      if (!saved) throw new Error('保存答卷响应格式错误')
+      if ('status' in saved) {
+        switch (saved.status) {
+          case 'missing': throw new NotFoundException('未找到统计表')
+          case 'forbidden': throw new ForbiddenException('请先使用口令加入统计表')
+          case 'conflict': throw new ConflictException('另一页面已保存答卷')
+          case 'invalid': throw new BadRequestException('日期或标注状态无效')
+          default: throw new Error('保存答卷响应格式错误')
+        }
+      }
+      return this.detailFromRows(saved, identity)
+    }
     const p = await this.fetchPollRowById(id)
     if (!p) throw new NotFoundException('未找到统计表')
 
@@ -457,7 +524,6 @@ export class PollsService {
     if (!currentRow) throw new ForbiddenException('请先使用口令加入统计表')
     if (String(currentRow.answer_version) !== expectedVersion) throw new ConflictException('另一页面已保存答卷')
 
-    if (!isRecord(answers)) throw new BadRequestException('日期或标注状态无效')
     const allowed = new Set<string>(p.candidate_dates)
     const clean: DateAnswers = {}
     for (const [key, status] of Object.entries(answers)) {
@@ -466,10 +532,6 @@ export class PollsService {
       }
       clean[key] = status as DateAnswers[string]
     }
-
-    // An explicit empty answer and notes object is the existing remove-answer request.
-    // Status edits omit notes so historical notes can stay in storage.
-    const removingAnswer = !Object.keys(clean).length && isRecord(notes) && !Object.keys(notes).length
 
     const savedAt = new Date().toISOString()
     const updated = await this.run(this.client().from('poll_members')

@@ -1,5 +1,4 @@
 import { BadRequestException } from '@nestjs/common'
-import sharp = require('sharp')
 
 const MAX_INPUT_BYTES = 4 * 1024 * 1024
 
@@ -16,6 +15,7 @@ export async function prepareAvatar(image: unknown): Promise<string> {
   const isWebp = bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
   if (!isJpeg && !isPng && !isWebp) throw new BadRequestException('仅支持 JPG、PNG 或 WebP 图片')
 
+  const sharp: typeof import('sharp') = require('sharp')
   try {
     const thumbnail = await sharp(bytes, { limitInputPixels: 25_000_000, autoOrient: true })
       .resize(96, 96, { fit: 'cover' })

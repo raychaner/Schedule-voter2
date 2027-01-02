@@ -1,9 +1,6 @@
 export type Availability = 'free' | 'tentative' | 'busy' | null
 export type AnswerStatus = Exclude<Availability, null>
 export type DateAnswers = Record<string, AnswerStatus>
-export type DateNotes = Record<string, string>
-
-export const DATE_NOTE_LIMIT = 60
 
 export interface ProfileIdentity {
   id: string
@@ -23,7 +20,6 @@ export interface PollMember {
   isMe: boolean
   submitted: boolean
   answers: DateAnswers
-  notes?: DateNotes
   avatarRevision?: string
 }
 
@@ -79,14 +75,12 @@ export interface PollRow {
   id: string
   code: string
   title: string
-  note: string
   owner_id: string
   is_demo: boolean
   candidate_dates: string[]
   date_tags: Record<string, string> | null
   edit_version: number
   created_at: string
-  updated_at: string
 }
 
 export interface PollMemberRow {
@@ -95,8 +89,7 @@ export interface PollMemberRow {
   member_id: string
   nickname: string
   answers: DateAnswers
-  notes: DateNotes
+  avatar_revision?: string | null
   answer_version: number
   created_at: string
-  updated_at: string
 }

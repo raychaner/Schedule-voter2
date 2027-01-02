@@ -1,6 +1,6 @@
 import Taro from '@tarojs/taro'
 import { Network } from '../../network'
-import { PollConflictError, SessionExpiredError, type CreatePollInput, type DateAnswers, type DateNotes, type EditPollInput, type HomeRepository, type HomeSnapshot, type IdentityRepository, type LocalIdentity, type PollDetail, type PollListItem, type PollRepository, type WechatLoginResult, type WechatMergeResult } from '../../types/poll'
+import { PollConflictError, SessionExpiredError, type CreatePollInput, type DateAnswers, type DateNotes, type EditPollInput, type HomeRepository, type HomeSnapshot, type IdentityRepository, type LocalIdentity, type PollDetail, type PollListItem, type PollOpening, type PollRepository, type WechatLoginResult, type WechatMergeResult } from '../../types/poll'
 
 const LEGACY_KEY = 'schedule-voter2.guest-token.v1'
 // Relative H5 requests use the browser's origin-scoped storage.
@@ -11,6 +11,10 @@ const GUEST_TOKEN_PATTERN = /^[a-f0-9]{64}$/
 let guestToken: string | undefined
 let pendingGuest: Promise<string> | undefined
 let expired = false
+let profileAvatarRevision: string | undefined
+const OPENING_TTL_MS = 15_000
+let nextOpeningKey = 0
+let opening: { key: string; token: string; detail: PollDetail; until: number; timer: ReturnType<typeof setTimeout> } | undefined
 const expirationListeners = new Set<() => void>()
 type StoredSession = { token: string; home?: HomeSnapshot; homeScope: string }
 
@@ -57,7 +61,9 @@ function cacheHome(token: string, home: HomeSnapshot) {
 }
 
 function rememberToken(token: string) {
+  const changed = !!guestToken && token !== guestToken
   guestToken = token
+  if (changed) clearSessionResources()
   try { Taro.setStorageSync(GUEST_TOKEN_KEY, { token, homeScope }) } catch { /* Keep the token in memory for this session. */ }
 }
 
@@ -89,7 +95,10 @@ async function send(method: 'GET' | 'POST', url: string, data?: Record<string, u
 
 async function restoreOrCreateGuest(): Promise<string> {
   const stored = readStoredSession()
-  if (!expired && stored) return stored.token
+  if (!expired && stored) {
+    profileAvatarRevision = stored.home?.profile?.avatarRevision
+    return stored.token
+  }
   const response = await send('POST', '/api/profile/guest', {})
   const payload = response.data as { status?: string; data?: { token?: unknown } } | undefined
   const token = payload?.data?.token
@@ -113,6 +122,7 @@ async function getGuestToken(): Promise<string> {
 function forgetGuest(token: string) {
   if (guestToken !== token) return
   guestToken = undefined
+  clearSessionResources()
   try {
     if (readStoredSession()?.token === token) Taro.removeStorageSync(GUEST_TOKEN_KEY)
   } catch { /* The in-memory token has already been cleared. */ }
@@ -122,8 +132,8 @@ function checkSession(token: string, status: number) {
   // An old response must never invalidate or populate a newer session.
   if (token !== guestToken) throw new SessionExpiredError()
   if (status !== 401) return
-  forgetGuest(token)
   expired = true
+  forgetGuest(token)
   for (const listener of expirationListeners) listener()
 }
 
@@ -155,6 +165,34 @@ async function request<T>(method: 'GET' | 'POST', url: string, data?: Record<str
   return (await requestWithSession<T>(method, url, data)).data
 }
 
+function prepareOpening(poll: PollListItem, token: string): PollOpening {
+  const detail = poll as Partial<PollDetail>
+  // Older servers include candidate dates in some summaries but omit the
+  // members, date tags and versions needed by the results page.
+  if (token !== guestToken || typeof detail.id !== 'string' || !Array.isArray(detail.candidateDates) ||
+    !Array.isArray(detail.members) || !detail.dateTags || typeof detail.dateTags !== 'object' ||
+    typeof detail.answerVersion !== 'string' || (detail.createdByMe && typeof detail.editVersion !== 'string')) return poll
+  const now = Date.now()
+  const key = `${now.toString(36)}-${++nextOpeningKey}-${Math.random().toString(36).slice(2)}`
+  discardOpeningDetail(opening?.key)
+  const timer = setTimeout(() => discardOpeningDetail(key), OPENING_TTL_MS)
+  opening = { key, token, detail: poll as PollDetail, until: now + OPENING_TTL_MS, timer }
+  return { ...poll, openingKey: key }
+}
+
+function takeOpeningDetail(id: string, key: string): PollDetail | undefined {
+  if (opening?.key !== key) return
+  const entry = opening
+  discardOpeningDetail(key)
+  if (!expired && entry.token === guestToken && entry.detail.id === id && Date.now() < entry.until) return entry.detail
+}
+
+function discardOpeningDetail(key?: string) {
+  if (!opening || opening.key !== key) return
+  clearTimeout(opening.timer)
+  opening = undefined
+}
+
 export async function downloadAvatar(path: string): Promise<string> {
   if (expired) throw new SessionExpiredError()
   const token = await getGuestToken()
@@ -171,6 +209,80 @@ export async function downloadAvatar(path: string): Promise<string> {
   return result.tempFilePath
 }
 
+type AvatarListener = (source?: string) => void
+type AvatarEntry = { source?: string; listeners: Set<AvatarListener> }
+const AVATAR_CACHE_LIMIT = 48
+const avatars = new Map<string, AvatarEntry>()
+
+function releaseAvatar(source?: string) {
+  if (source?.startsWith('blob:')) URL.revokeObjectURL(source)
+}
+
+function removeAvatar(path: string, entry: AvatarEntry) {
+  if (avatars.get(path) !== entry) return
+  avatars.delete(path)
+  releaseAvatar(entry.source)
+  for (const listener of entry.listeners) listener()
+  entry.listeners.clear()
+}
+
+function trimAvatars() {
+  // Mounted images keep their source until they unmount. Older unused files
+  // are dropped when the session cache reaches its limit.
+  for (const [path, entry] of avatars) {
+    if (avatars.size <= AVATAR_CACHE_LIMIT) break
+    if (!entry.listeners.size) removeAvatar(path, entry)
+  }
+}
+
+function clearSessionResources() {
+  discardOpeningDetail(opening?.key)
+  profileAvatarRevision = undefined
+  for (const [path, entry] of avatars) removeAvatar(path, entry)
+}
+
+function invalidateProfileAvatars() {
+  const revisions = new Set<string>()
+  if (profileAvatarRevision) revisions.add(encodeURIComponent(profileAvatarRevision))
+  for (const path of avatars.keys()) {
+    if (path.startsWith('/api/profile/avatar?v=')) revisions.add(path.split('?v=')[1])
+  }
+  for (const [path, entry] of avatars) {
+    if (revisions.has(path.split('?v=')[1])) removeAvatar(path, entry)
+  }
+}
+
+export function watchAvatar(path: string, listener: AvatarListener): () => void {
+  if (expired) return () => {}
+  const entry = avatars.get(path) ?? { listeners: new Set<AvatarListener>() }
+  if (avatars.has(path)) {
+    avatars.delete(path) // Move the reused entry to the newest position.
+  } else {
+    void downloadAvatar(path).then(source => {
+      if (avatars.get(path) !== entry) { releaseAvatar(source); return }
+      entry.source = source
+      for (const notify of entry.listeners) notify(source)
+    }, () => removeAvatar(path, entry))
+  }
+  avatars.set(path, entry)
+  entry.listeners.add(listener)
+  if (entry.source) listener(entry.source)
+  trimAvatars()
+  return () => {
+    entry.listeners.delete(listener)
+    trimAvatars()
+  }
+}
+
+export function forgetAvatar(path: string, source: string) {
+  const entry = avatars.get(path)
+  if (entry?.source === source) removeAvatar(path, entry)
+}
+
+export function getCachedAvatar(path: string): string | undefined {
+  return avatars.get(path)?.source
+}
+
 export function createRemoteRepository(): PollRepository & IdentityRepository & HomeRepository {
   let homeRequest = 0
   return {
@@ -184,31 +296,55 @@ export function createRemoteRepository(): PollRepository & IdentityRepository & 
       const { data, token } = await requestWithSession<HomeSnapshot>('GET', '/api/profile/home', undefined, () => {
         if (current === homeRequest) onSessionExpired?.()
       })
-      if (current === homeRequest) cacheHome(token, data)
+      if (current === homeRequest && token === guestToken) {
+        profileAvatarRevision = data.profile.avatarRevision
+        cacheHome(token, data)
+      }
       return data
     },
-    getProfile: () => request<LocalIdentity>('GET', '/api/profile'),
+    async getProfile() {
+      const { data, token } = await requestWithSession<LocalIdentity>('GET', '/api/profile')
+      if (token === guestToken) profileAvatarRevision = data.avatarRevision
+      return data
+    },
     rename: nickname => request<LocalIdentity>('POST', '/api/profile/rename', { nickname }),
-    updateAvatar: image => request<{ avatarRevision: string | null }>('POST', '/api/profile/avatar', { image }),
+    async updateAvatar(image) {
+      const { data, token } = await requestWithSession<{ avatarRevision: string | null }>('POST', '/api/profile/avatar', { image })
+      if (token === guestToken) {
+        invalidateProfileAvatars()
+        profileAvatarRevision = data.avatarRevision ?? undefined
+        discardOpeningDetail(opening?.key)
+      }
+      return data
+    },
     async linkWechat(code) {
-      const result = await request<WechatLoginResult & { token?: string }>('POST', '/api/profile/wechat', { code })
+      const { data: result, token } = await requestWithSession<WechatLoginResult & { token?: string }>('POST', '/api/profile/wechat', { code })
+      if (token !== guestToken) throw new SessionExpiredError()
       if (result?.status !== 'linked' || result.profile?.wechatLinked !== true) throw new Error('微信身份验证未完成，请重试')
       if (typeof result.token !== 'string' || !GUEST_TOKEN_PATTERN.test(result.token)) throw new Error('登录会话无效，请重试')
       rememberToken(result.token)
+      profileAvatarRevision = result.profile.avatarRevision
       return { status: 'linked', profile: result.profile, firstLogin: result.firstLogin === true, conflictCount: result.conflictCount }
     },
     resolveWechatMerge: preference => request<WechatMergeResult>('POST', '/api/profile/wechat/merge', { preference }),
     async logoutWechat() {
-      const token = await getGuestToken()
-      await request<null>('POST', '/api/profile/logout', {})
+      const { token } = await requestWithSession<null>('POST', '/api/profile/logout', {})
       forgetGuest(token)
     },
     list: () => request<PollListItem[]>('GET', '/api/polls'),
     findByCode: code => request<PollListItem | null>('GET', '/api/polls/by-code/' + encodeURIComponent(code)),
-    join: code => request<PollListItem | null>('POST', '/api/polls/join', { code }),
+    async join(code) {
+      const { data, token } = await requestWithSession<PollListItem | null>('POST', '/api/polls/join', { code })
+      return data && prepareOpening(data, token)
+    },
     joinDetail: code => request<PollDetail | null>('POST', '/api/polls/join-detail', { code }),
     findById: id => request<PollListItem | null>('GET', '/api/polls/' + encodeURIComponent(id) + '/summary'),
-    create: (input: CreatePollInput) => request<PollListItem>('POST', '/api/polls', { ...input }),
+    async create(input: CreatePollInput) {
+      const { data, token } = await requestWithSession<PollListItem>('POST', '/api/polls', { ...input })
+      return prepareOpening(data, token)
+    },
+    takeOpeningDetail,
+    discardOpeningDetail,
     getDetail: id => request<PollDetail | null>('GET', '/api/polls/' + encodeURIComponent(id)),
     saveAnswers: (id: string, answers: DateAnswers, notes: DateNotes | undefined, expectedVersion?: string) =>
       request<PollDetail>('POST', '/api/polls/' + encodeURIComponent(id) + '/answers', { answers, notes, expectedVersion }),

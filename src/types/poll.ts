@@ -73,13 +73,20 @@ export interface EditPollInput {
   addedDates: string[]
 }
 
+export interface PollOpening extends PollListItem {
+  /** Opaque, one-time reference to the detail returned by the write. */
+  openingKey?: string
+}
+
 export interface PollRepository {
   list(): Promise<PollListItem[]>
   joinDetail(code: string): Promise<PollDetail | null>
   findByCode(code: string): Promise<PollListItem | null>
-  join(code: string): Promise<PollListItem | null>
+  join(code: string): Promise<PollOpening | null>
   findById(id: string): Promise<PollListItem | null>
-  create(input: CreatePollInput): Promise<PollListItem>
+  create(input: CreatePollInput): Promise<PollOpening>
+  takeOpeningDetail?(id: string, key: string): PollDetail | undefined
+  discardOpeningDetail?(key: string): void
   getDetail(id: string): Promise<PollDetail | null>
   saveAnswers(id: string, answers: DateAnswers, notes: DateNotes | undefined, expectedVersion: string | undefined): Promise<PollDetail>
   edit(id: string, input: EditPollInput, expectedVersion: string | undefined): Promise<PollDetail>

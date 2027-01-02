@@ -2,6 +2,44 @@
 
 > **部署只由用户本人在 TRAE 菜单发起。** AI 不执行或重试部署、上传微信包、提审或发布。2027-01-02 用户已部署 `8eae52b` 并成功提交微信审核。同步文档无需再次部署。最新状态与待核验项见 [开发进度](开发进度.md)，工作边界见 [部署约定](AGENTS.md#trae-部署与验收)。
 
+## 2027-01-03 · 冷启动和数据库请求优化（待平台验证）
+
+本次改动尚未部署。保持扣子 SDK 版本、打包方式、官方数据库客户端和两个构建入口不变。以下检查在 TRAE 轻量版集成数据库内完成，开发库和生产库分别核对。
+
+### 数据库顺序与回滚
+
+1. 先只读核对环境、四张表、RLS、建表及微信绑定函数。新环境按 [schema](server/src/storage/database/schema.ts) → [微信绑定](server/migrations/link-poll-wechat.sql) → [幂等建表](server/migrations/create-poll-once.sql) → [本次六个函数](server/migrations/poll-fast-paths.sql) 的顺序处理。老环境只补缺失或定义不一致的迁移。本次脚本只增改函数和授权，不改表或存量答卷。
+2. 下方查询应返回六行，存在、仅服务端可执行、调用者权限和固定搜索路径各列均为真。另对照脚本核对函数定义。不要在生产库运行 [SQL 测试](server/tests/poll-fast-paths.test.sql)，它会插入虚构数据再回滚。
+
+```sql
+with required(signature) as (values
+  ('public.resolve_poll_session(text)'),
+  ('public.get_poll_home(text)'),
+  ('public.read_poll_detail(text,text)'),
+  ('public.join_poll_detail(text,text)'),
+  ('public.save_poll_answers(text,text,jsonb,text,boolean)'),
+  ('public.read_poll_avatar(text,text,text)')
+)
+select r.signature, p.oid is not null as present,
+  has_function_privilege('service_role', p.oid, 'execute')
+    and not has_function_privilege('anon', p.oid, 'execute')
+    and not has_function_privilege('authenticated', p.oid, 'execute')
+    and not exists (select from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      where a.grantee = 0 and a.privilege_type = 'EXECUTE') as service_only,
+  not p.prosecdef as invoker, 'search_path=pg_catalog, public' = any(p.proconfig) as fixed_path
+from required r left join pg_proc p on p.oid = to_regprocedure(r.signature);
+```
+
+3. 开发环境用两个会话核对建表、口令和分享进入、保存、重复加入、移除本人答卷、未加入成员读取头像被拒、旧版本提交 409。建表和口令加入的首次结果页应复用返回详情。平台可见真实用户数据时不要写入演示记录。确认生产环境的函数可用后，由用户本人在 TRAE 菜单部署同版前后端。
+4. 若日志出现 `RPC unavailable`，检查目标库函数签名及 PostgREST 的 schema 缓存。只有 HTTP 404 且 [PGRST202](https://docs.postgrest.org/en/stable/references/errors.html#group-2-schema-cache) 才回到旧查询，每个进程对缺失函数单独记 60 秒。权限错误、超时和结果不明的请求均不重放。若需回滚，优先由用户恢复上一个验证通过的前后端版本。旧版可与新函数共存，不删表、不清数据、不重跑旧迁移。
+
+### 冷启动和请求计时
+
+- 观察闲置后自然发生的首个请求，再与同类热请求比较，不发保活请求。用平台容器事件与客户端耗时补足 Node 进程开始前的等待时间。不要记录真实 URL 参数、令牌、凭据、答卷、头像或 SDK 返回值。
+- `server_start`、`startup_dependencies_loaded`、`startup_nest_created`、`startup_http_listening` 记录启动过程，监听事件的 `elapsedMs` 从 Node 进程开始计时。依赖加载已经包含 `startup_db_module_loaded`，该项覆盖整个官方数据库模块。
+- `startup_env_checked` 记录变量是否齐备。实际调用 Python 时另有 `platform_env_load`，与依赖加载重叠，时间不可直接相加。8 秒超时，结束后冷却 5 秒，仍有缺项时由需要该组变量的请求触发重试。数据库 URL、匿名密钥和服务端密钥缺一项会阻止业务请求并返回 503。微信凭据仅影响登录。`GET /api/health` 只验证 HTTP 存活。
+- `business_request` 记录首个业务请求和耗时至少 500 ms 的请求。查看路由模板、状态、总耗时 `durationMs`、鉴权 `authMs`、Supabase 调用数 `dbCalls` 和累计等待 `dbMs`。鉴权包含数据库访问，并行等待可能重叠。有效会话下，首页、详情、建表、入表、答卷和单张成员头像通常各为 2 次调用。首次游客开户、口令碰撞、多人表建表重试、旧库兼容查询会另计。
+
 ## 平台环境核验
 
 [TRAE 数据库文档](https://docs.coze.cn/guides_integrate_database)说明开发库与生产库物理隔离，首次部署按开发库表结构创建生产库，后续同步表结构变更。文档未明确承诺同步自定义函数和授权。[环境变量文档](https://docs.coze.cn/guides_environment_variables)也区分开发与生产配置。
@@ -57,7 +95,7 @@ TRAE 已报告开发库建表迁移核验通过。以下为按环境核对的清
 
 1. 从 GitHub `raychaner/Schedule-voter2` 的 `main` 导入交接消息指定的提交。前端和 NestJS 从同一提交构建。保留现有 Supabase 服务端变量，并设置 `WECHAT_APP_ID`（与小程序 `project.config.json` 一致）和 `WECHAT_APP_SECRET`（对应小程序的 AppSecret）。使用扣子平台服务端环境变量，预览和正式环境分别配置。微信登录配置缺失时，其余游客流程仍可使用。
 2. 在目标平台环境确认旧版 `poll_profiles`、`polls`、`poll_members` 是否有真实记录，只记录汇总结果。旧版访客 ID 曾作为客户端可见的身份凭据，不能用于自动认领。这次迁移保留现有行。若已有真实旧记录，先和项目负责人确认恢复访问方式再切换。旧版测试脚本和缓存中的 `x-guest-id` 无法在新版鉴权。
-3. 全新环境先同步 [表结构](server/src/storage/database/schema.ts)，用 `information_schema` 核对实际列，再依次应用 [微信绑定迁移](server/migrations/link-poll-wechat.sql) 和 [建表迁移](server/migrations/create-poll-once.sql)。已有环境先核对 `poll_profiles` 的可空唯一列 `guest_token_hash`、`wechat_openid` 及可空头像列 `avatar_data`、`avatar_revision`，另查 `poll_members.answer_saved_at`、`poll_wechat_sessions.merge_choices` 和上方建表清单。业务四表均开启 RLS 且无 policy。核对 `link_poll_wechat`、`resolve_poll_wechat_merge` 和 `create_poll_once` 的定义与执行权限，业务调用仅允许 `service_role`。
+3. 全新环境先同步 [表结构](server/src/storage/database/schema.ts)，用 `information_schema` 核对实际列，再依次应用 [微信绑定迁移](server/migrations/link-poll-wechat.sql)、[建表迁移](server/migrations/create-poll-once.sql) 和 [六个业务函数](server/migrations/poll-fast-paths.sql)。已有环境先核对 `poll_profiles` 的可空唯一列 `guest_token_hash`、`wechat_openid` 及可空头像列 `avatar_data`、`avatar_revision`，另查 `poll_members.answer_saved_at`、`poll_wechat_sessions.merge_choices` 和上方建表清单。业务四表均开启 RLS 且无 policy。核对 `link_poll_wechat`、`resolve_poll_wechat_merge` 和 `create_poll_once` 的定义与执行权限，业务调用仅允许 `service_role`。
 4. 在隔离的预览数据库用 `coze dev` 联调。确认 H5 代理与微信请求都能正常发送 `Authorization` 头且日志不记录凭据。新版前端首次调用 `POST /api/profile/guest`，后续请求使用同一会话。刷新后昵称与列表仍在。
 5. 用两个独立访客验收。A 创建并标注一个有空日期后提交；B 的首页起初无此表，详情也不可读。B 输入正确的六位口令后直达汇总，返回首页和刷新都能找到该表。重复入表仍只有一份成员记录。此时显示 **1 人已填写**。B 只存备注仍是 **1**；至少标注一个日期并提交后是 **2**；清空全部状态并保存后恢复为 **1**，表仍在 B 的列表。B 可看同表成员昵称和逐日标注，不能编辑活动。另在同一会话两个标签页验证旧草稿返回 409。
 6. 用同一 AppID 的微信开发者工具和真机验证分享卡片。A 在汇总页点分享，B 打开卡片直达汇总并立即出现在 B 的列表。B 此时不增加分母，提交日期状态后才计入。测试重复打开、失效邀请、未登录打开及复制口令。H5 保留复制口令，普通统计表 ID 只对已有成员开放。[Taro 分享钩子文档](https://docs.taro.zone/docs/hooks#useshareappmessage)
@@ -117,15 +155,15 @@ TRAE 已报告开发库建表迁移核验通过。以下为按环境核对的清
 | POST | `/api/profile/avatar` | `{ image }` | `{ avatarRevision }` | 微信已登录账号可上传 base64 图片或传 `null` 移除；单张源图至多 4 MB，后端只保留不带元数据的 96×96 JPEG 缩略图 |
 | GET | `/api/profile/avatar` | 无 | JPEG | 仅可读自己的头像 |
 | GET | `/api/polls` | 无 | `PollListItem[]` | 仅含本人发起或已加入的表，按 `createdAt` 降序，摘要按已提交成员计算 |
-| POST | `/api/polls` | `{ title, candidateDates, requestId? }` | `PollListItem` | 主题 1–32 字符，日期非空，忽略旧备注。请求编号为 8–80 位字母、数字、下划线或短横线。同一发起人相同请求返回同一张表，编号复用但内容不一致返回 409 |
+| POST | `/api/polls` | `{ title, candidateDates, requestId? }` | `PollDetail` | 主题 1–32 字符，日期非空，忽略旧备注。请求编号为 8–80 位字母、数字、下划线或短横线。同一发起人相同请求返回同一张表，编号复用但内容不一致返回 409 |
 | GET | `/api/polls/by-code/:code` | 路径参数 `code` | `PollListItem \| null` | 按 6 位数字字符串查询摘要，找不到返回 `data: null`；首页的口令入口直接调用 `join` |
-| POST | `/api/polls/join` | `{ code }` | `PollListItem \| null` | 口令匹配即写入成员记录，表出现在访客列表中；重复加入保留原答卷，找不到返回 `data: null` |
+| POST | `/api/polls/join` | `{ code }` | `PollDetail \| null` | 口令匹配即写入成员记录，表出现在访客列表中；重复加入保留原答卷，找不到返回 `data: null` |
 | POST | `/api/polls/join-detail` | `{ code }` | `PollDetail \| null` | 分享卡片入口，沿用口令校验及限流，加入后直接返回该表详情 |
 | GET | `/api/polls/:id/summary` | 无 | `PollListItem \| null` | 已加入成员可读摘要；无权限或找不到返回 `data: null` |
 | GET | `/api/polls/:id` | 无 | `PollDetail \| null` | 已加入成员可读详情；无权限或找不到返回 `data: null` |
 | GET | `/api/polls/:id/members/:memberId/avatar` | 无 | JPEG | 仅同表成员可读；成员行 ID 来自当前表，未加入或头像不存在返回 404 |
-| POST | `/api/polls/:id/answers` | `{ answers, notes?, expectedVersion }` | `PollDetail` | 已加入成员可整份替换本人答卷，状态仅 `free/tentative/busy` 且日期属于候选日期，单条备注 ≤60 字。首次和后续提交均透传最近一次详情的 `answerVersion` |
-| POST | `/api/polls/:id/edit` | `{ title, note?, addedDates, expectedVersion }` | `PollDetail` | 表不存在 **404**；非发起人 **403**；`expectedVersion` 与当前 `editVersion` 不符 **409**；校验标题/备注/追加日期后按 `edit_version` CAS 更新并合并排序 `addedDates` |
+| POST | `/api/polls/:id/answers` | `{ answers, notes?, expectedVersion }` | `PollDetail` | 已加入成员可整份替换本人答卷，状态仅 `free/tentative/busy` 且日期属于候选日期，忽略新备注，只有显式空答卷加空备注对象才清除历史逐日备注。首次和后续提交均透传最近一次详情的 `answerVersion` |
+| POST | `/api/polls/:id/edit` | `{ title, note?, addedDates, expectedVersion }` | `PollDetail` | 表不存在 **404**；非发起人 **403**；`expectedVersion` 与当前 `editVersion` 不符 **409**；校验标题及追加日期后按 `edit_version` CAS 更新并合并排序 `addedDates` |
 
 详情的 `members[].id` 是该表的公开成员行 ID。`answerVersion` 是本人答卷的版本字符串，`editVersion` 仅返回给发起人；远程仓库只透传版本，数据库按整数列做 CAS。`memberCount` 表示已加入人数，`submittedCount` 表示当前有至少一个日期状态的人数。推荐、各日分母和全员有空都以 `submittedCount` 为准。
 
@@ -142,7 +180,8 @@ TRAE 已报告开发库建表迁移核验通过。以下为按环境核对的清
 
 - **本机快照**：`GET /api/profile/home` 成功后，远程仓库把 `{ token, homeScope, home: { profile, polls } }` 写进 `schedule-voter2.session.v2:<编码后的后端地址>`（对象形式，微信存储直接可用）。`homeScope` 取构建期 `PROJECT_DOMAIN`；作用域或令牌不一致时缓存作废。
 - **首屏顺序**：同一会话再次打开时先渲染快照并显示「正在加载最新内容…」，刷新成功后覆盖；失败保留快照并提示「更新失败，显示上次内容。点击重试」；当前会话收到 401 立即清空旧身份和缓存，首页和资料读取换新会话重试一次，写请求不自动重放。
-- **分享入表**：分享路径为 `/pages/results/index?invite=<code>`，页面用 `POST /api/polls/join-detail` 一次完成「加入 + 取详情」，重复进入保留原答卷。首页口令加入仍走 `POST /api/polls/join`（只返回摘要）。
+- **分享入表**：分享路径为 `/pages/results/index?invite=<code>`，页面用 `POST /api/polls/join-detail` 一次完成「加入 + 取详情」，重复进入保留原答卷。首页口令加入仍走 `POST /api/polls/join`。建表和口令加入均返回完整详情，前端只在同一会话的内存中保留 15 秒，匹配表 ID 和一次性导航标识后消费。旧后端仅返回摘要、跳转失败或超时则正常请求详情。分享链接不带该标识。
+- **头像缓存**。按带版本的完整图片路径合并下载，复用当前会话图片，超出 48 项时淘汰未在使用的旧项。身份变更、退出和当前会话失效时清空，H5 释放 Blob URL。
 - **无保活请求**：首页与分享入口都不额外发 `/api/profile` 或 `/api/polls`。
 - 单元验证见 `tests/weapp-runtime.test.cjs`（wx 风格存储与请求层测试）。注意 `src/services/poll.ts` 在模块加载时即按 `TARO_APP_DATA_MODE` 选定仓库，测试必须先设 `globalThis.TARO_APP_DATA_MODE` 再 require。
 

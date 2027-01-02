@@ -1,11 +1,11 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common'
-import { loadPlatformEnv } from '../platform-env'
+import { hasPlatformEnv, loadPlatformEnv, WECHAT_ENV_KEYS } from '../platform-env'
 
 export async function exchangeWechatCode(code: unknown): Promise<string> {
   if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(code)) {
     throw new BadRequestException('微信登录凭证无效，请重试')
   }
-  loadPlatformEnv()
+  if (!hasPlatformEnv(WECHAT_ENV_KEYS)) await loadPlatformEnv(WECHAT_ENV_KEYS)
   const appId = process.env.WECHAT_APP_ID
   const secret = process.env.WECHAT_APP_SECRET
   if (!appId || !secret) throw new ServiceUnavailableException('微信登录暂不可用，仍可继续使用游客模式')

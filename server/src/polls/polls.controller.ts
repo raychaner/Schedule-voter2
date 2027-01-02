@@ -78,6 +78,7 @@ export class PollsController {
   }
 
   @Post()
+  @Header('Cache-Control', 'private, no-store')
   async create(@CurrentGuest() guest: ProfileIdentity, @Body() body: CreatePollInput) {
     return { status: 'success', data: await this.service.create(body, guest) }
   }
@@ -87,13 +88,7 @@ export class PollsController {
     return { status: 'success', data: await this.service.findByCode(code, guest) }
   }
 
-  @Post('join')
-  async join(@CurrentGuest() guest: ProfileIdentity, @Body() body: { code?: string }) {
-    const code = typeof body?.code === 'string' ? body.code : ''
-    return { status: 'success', data: await this.service.join(code, guest) }
-  }
-
-  @Post('join-detail')
+  @Post(['join', 'join-detail'])
   @Header('Cache-Control', 'private, no-store')
   async joinDetail(@CurrentGuest() guest: ProfileIdentity, @Body() body: { code?: string }) {
     const code = typeof body?.code === 'string' ? body.code : ''

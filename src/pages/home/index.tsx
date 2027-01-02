@@ -121,10 +121,14 @@ function HomePageContent() {
     try {
       const poll = await polls.join(joinCode.trim())
       if (!poll) { setJoinError(dataMode === "remote" ? "未找到该编号的统计表，请确认编号" : "未找到本机统计表，请确认编号"); return }
+      const opening = poll.openingKey ? "&opening=" + encodeURIComponent(poll.openingKey) : ""
       try {
-        await Taro.navigateTo({ url: "/pages/results/index?id=" + encodeURIComponent(poll.id) })
+        await Taro.navigateTo({ url: "/pages/results/index?id=" + encodeURIComponent(poll.id) + opening })
         setJoinOpen(false); setJoinCode("")
-      } catch { setJoinError("已加入，但打开失败，请重试"); void reloadPolls() }
+      } catch {
+        if (poll.openingKey) polls.discardOpeningDetail?.(poll.openingKey)
+        setJoinError("已加入，但打开失败，请重试"); void reloadPolls()
+      }
     } catch { setJoinError("加入失败，请重试") }
     finally { joinLock.current = false; setJoining(false) }
   }

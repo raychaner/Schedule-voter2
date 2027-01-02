@@ -924,6 +924,78 @@ test('share card joins and loads only the target poll in one repository call', a
   }
 })
 
+test('code and create navigation use one-time opening detail and refresh on later visits', async () => {
+  const target = await polls.getDetail('demo-284910')
+  const original = { join: polls.join, create: polls.create, take: polls.takeOpeningDetail,
+    discard: polls.discardOpeningDetail, detail: polls.getDetail }
+  const opens = new Map()
+  const requests = []
+  const stage = key => { opens.set(key, target); return { ...target, openingKey: key } }
+  const route = () => Object.fromEntries(new URLSearchParams(routes.at(-1).split('?')[1]))
+  try {
+    polls.join = async () => stage('joined')
+    polls.create = async () => { requests.push('create'); return stage('created') }
+    polls.takeOpeningDetail = (id, key) => {
+      const detail = opens.get(key)
+      opens.delete(key)
+      return detail?.id === id ? detail : undefined
+    }
+    polls.discardOpeningDetail = key => opens.delete(key)
+    polls.getDetail = async id => { requests.push(id); return target }
+
+    const homepage = mount(Home)
+    click(homepage, 'join-button')
+    input(homepage, 'code-input', '284910')
+    click(homepage, 'confirm-button'); await tick()
+    const joinedRoute = route()
+    assert.deepEqual(joinedRoute, { id: target.id, opening: 'joined' })
+    const joined = mount(Results)
+    joined.onLoad(joinedRoute)
+    assert.equal(find(joined, 'poll-title').props.children, target.title)
+    joined.onShow(); await tick()
+    assert.deepEqual(requests, [])
+    joined.onShow(); await tick()
+    assert.deepEqual(requests, [target.id])
+
+    const reopened = mount(Results)
+    reopened.onLoad(joinedRoute); await tick()
+    assert.deepEqual(requests, [target.id, target.id])
+
+    const create = mount(Create)
+    input(create, 'form-input', '测试建表跳转')
+    walk(create.render(), n => n.type?.name === 'CandidateCalendar').props.onToggle('2027-01-01')
+    click(create, 'primary-button'); await tick()
+    const createdRoute = route()
+    assert.deepEqual(createdRoute, { id: target.id, mode: 'vote', opening: 'created' })
+    const created = mount(Results)
+    created.onLoad(createdRoute)
+    assert.ok(find(created, 'vote-main'))
+    assert.equal(walk(created.tree, n => n.props.className === 'overview'), undefined)
+    created.onShow(); await tick()
+    assert.deepEqual(requests, [target.id, target.id, 'create'])
+
+    const retry = mount(Create)
+    input(retry, 'form-input', '测试失败重试')
+    walk(retry.render(), n => n.type?.name === 'CandidateCalendar').props.onToggle('2027-01-01')
+    failRedirect = true
+    click(retry, 'primary-button'); await tick()
+    assert.equal(opens.size, 0)
+    failRedirect = false
+    click(retry, 'primary-button'); await tick()
+    assert.deepEqual(route(), { id: target.id, mode: 'vote' })
+    const afterRetry = mount(Results)
+    afterRetry.onLoad(route()); await tick()
+    assert.deepEqual(requests, [target.id, target.id, 'create', 'create', target.id])
+  } finally {
+    failRedirect = false
+    polls.join = original.join
+    polls.create = original.create
+    polls.takeOpeningDetail = original.take
+    polls.discardOpeningDetail = original.discard
+    polls.getDetail = original.detail
+  }
+})
+
 test('shared back navigation pops to an existing home and relaunches a direct route', async () => {
   const { backToHome } = require('../src/services/platform/navigation.ts')
   const getCurrentPages = taro.getCurrentPages

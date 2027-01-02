@@ -1,48 +1,110 @@
-import { execSync } from 'child_process'
+import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { parse as parseDotenv } from 'dotenv'
+import { logServerTiming } from './request-metrics'
 
-let loaded = false
+export const DATABASE_ENV_KEYS = [
+  'COZE_SUPABASE_URL',
+  'COZE_SUPABASE_ANON_KEY',
+  'COZE_SUPABASE_SERVICE_ROLE_KEY',
+] as const
 
-/**
- * 平台项目环境变量不会自动进入进程 env，而官方 supabase-client 的加载器在
- * COZE_SUPABASE_URL 已存在时会直接返回，导致 WECHAT_APP_ID / WECHAT_APP_SECRET
- * 这类变量拿不到。这里始终从平台拉一次，只补齐缺失的键。
- */
-export function loadPlatformEnv(): void {
-  if (loaded) return
+export const WECHAT_ENV_KEYS = ['WECHAT_APP_ID', 'WECHAT_APP_SECRET'] as const
 
-  const pythonCode = `
+const PLATFORM_ENV_KEYS = [...DATABASE_ENV_KEYS, ...WECHAT_ENV_KEYS]
+type PlatformEnvKey = typeof PLATFORM_ENV_KEYS[number]
+
+const LOAD_TIMEOUT_MS = 8_000
+const RETRY_DELAY_MS = 5_000
+const PYTHON_CODE = `
+import json
 import sys
-try:
+from contextlib import redirect_stdout
+
+with redirect_stdout(sys.stderr):
     from coze_workload_identity import Client
     client = Client()
-    for env_var in client.get_project_env_vars():
-        print(f"{env_var.key}={env_var.value}")
-    client.close()
-except Exception as e:
-    print(f"# Error: {e}", file=sys.stderr)
+    try:
+        keys = set(sys.argv[1:])
+        values = {item.key: item.value for item in client.get_project_env_vars() if item.key in keys}
+    finally:
+        client.close()
+
+print(json.dumps(values))
 `
 
+let dotenvLoaded = false
+let pendingLoad: Promise<void> | undefined
+let retryAfter = 0
+
+export function hasPlatformEnv(keys: readonly PlatformEnvKey[]): boolean {
+  return keys.every(key => Boolean(process.env[key]))
+}
+
+function loadLocalEnv(): void {
   try {
-    const output = execSync(`python3 -c '${pythonCode.replace(/'/g, "'\"'\"'")}'`, {
-      encoding: 'utf-8',
-      timeout: 10000,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-    for (const line of output.trim().split('\n')) {
-      if (!line || line.startsWith('#')) continue
-      const eqIndex = line.indexOf('=')
-      if (eqIndex <= 0) continue
-      const key = line.substring(0, eqIndex)
-      let value = line.substring(eqIndex + 1)
-      if ((value.startsWith("'") && value.endsWith("'")) || (value.startsWith('"') && value.endsWith('"'))) {
-        value = value.slice(1, -1)
-      }
-      // 只补齐「未定义」的键。空字符串是调用方显式设置的（例如测试用来模拟缺凭据），不能覆盖。
-      if (process.env[key] === undefined) process.env[key] = value
+    const variables = parseDotenv(readFileSync('.env'))
+    for (const key of PLATFORM_ENV_KEYS) {
+      if (process.env[key] === undefined && variables[key] !== undefined) process.env[key] = variables[key]
     }
   } catch {
-    // 平台变量不可用时保持进程原有的 env，业务侧会给出对应的降级提示。
+    // Local dotenv is optional; the platform loader can supply missing values.
   }
+}
 
-  loaded = true
+function fetchPlatformEnv(): Promise<void> {
+  const startedAt = performance.now()
+  return new Promise(resolve => {
+    execFile('python3', ['-c', PYTHON_CODE, ...PLATFORM_ENV_KEYS], {
+      encoding: 'utf8',
+      timeout: LOAD_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+      maxBuffer: 256 * 1024,
+      windowsHide: true,
+    }, (error, stdout) => {
+      let outcome = 'loaded'
+      if (error) {
+        outcome = error.killed ? 'timeout' : 'failed'
+      } else {
+        try {
+          const values: unknown = JSON.parse(stdout)
+          if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error()
+          const variables = values as Record<string, unknown>
+          for (const key of PLATFORM_ENV_KEYS) {
+            const value = variables[key]
+            if (process.env[key] === undefined && typeof value === 'string' && value) {
+              process.env[key] = value
+            }
+          }
+        } catch {
+          outcome = 'failed'
+        }
+      }
+      logServerTiming('platform_env_load', {
+        durationMs: Math.round(performance.now() - startedAt),
+        outcome,
+        databaseReady: hasPlatformEnv(DATABASE_ENV_KEYS),
+        wechatReady: hasPlatformEnv(WECHAT_ENV_KEYS),
+      })
+      resolve()
+    })
+  })
+}
+
+export async function loadPlatformEnv(keys: readonly PlatformEnvKey[] = PLATFORM_ENV_KEYS): Promise<void> {
+  if (!keys.some(key => process.env[key] === undefined)) return
+
+  if (!dotenvLoaded) {
+    loadLocalEnv()
+    dotenvLoaded = true
+  }
+  if (!keys.some(key => process.env[key] === undefined)) return
+  if (pendingLoad) return pendingLoad
+  if (performance.now() < retryAfter) return
+
+  pendingLoad = fetchPlatformEnv().finally(() => {
+    retryAfter = performance.now() + RETRY_DELAY_MS
+    pendingLoad = undefined
+  })
+  return pendingLoad
 }

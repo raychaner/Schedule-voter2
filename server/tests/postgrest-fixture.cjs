@@ -33,6 +33,8 @@ function startPostgrestFixture() {
         }
         return send(200, { status: 'created', poll, members: rows.poll_members.filter(m => m.poll_id === poll.id) })
       }
+      // Simulate an existing deployment whose schema cache has no new RPCs yet.
+      if (pathname.startsWith('/rest/v1/rpc/')) return send(404, { code: 'PGRST202' })
       assert.ok(pathname.startsWith('/rest/v1/') && rows[table])
       const filters = [...searchParams].filter(([, value]) => /^(eq\.|in\.)/.test(value))
       let result = rows[table].filter(row => filters.every(([key, filter]) => filter.startsWith('eq.')

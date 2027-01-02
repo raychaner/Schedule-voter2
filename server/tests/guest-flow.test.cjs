@@ -77,6 +77,7 @@ test('remote API uses private guest sessions and counts only members with submit
   pollRow.note = '历史活动说明'
   const detailPath = '/polls/' + poll.id
   const ownerDetail = await request(detailPath, { token: owner })
+  assert.deepEqual(poll, ownerDetail)
   assert.equal(ownerDetail.submittedCount, 0)
   assert.equal(ownerDetail.note, '')
   const edited = await request(detailPath + '/edit', {
@@ -95,11 +96,12 @@ test('remote API uses private guest sessions and counts only members with submit
   await request(detailPath + '/answers', { token: guest, status: 403, body: { answers: { [date]: 'free' } } })
   assert.equal(await request('/polls/join', { token: guest, body: { code: '000000' } }), null)
 
-  const [shareDetail] = await Promise.all([
+  const [shareDetail, codeDetail] = await Promise.all([
     request('/polls/join-detail', { token: guest, body: { code: poll.code } }),
     request('/polls/join', { token: guest, body: { code: poll.code } }),
   ])
   assert.equal(shareDetail.id, poll.id)
+  assert.deepEqual(codeDetail, shareDetail)
   assert.ok(shareDetail.members.some(member => member.isMe))
   const guestList = await request('/polls', { token: guest })
   assert.deepEqual(await request('/profile/home', { token: guest }), { profile: guestProfile, polls: guestList })

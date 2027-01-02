@@ -80,6 +80,8 @@ function ResultsPageContent() {
   const voteLock = useRef(false), editLock = useRef(false)
   const [conflict, setConflict] = useState("")
   const loadRequest = useRef(0)
+  const didShow = useRef(false)
+  const openedWithDetail = useRef(false)
   const scrollTarget = useRef<"top" | "recommendation" | "">("")
   const [metrics] = useState(navigationMetrics)
   // Compute committed statistics only when the actual poll changes. Draft
@@ -128,6 +130,13 @@ function ResultsPageContent() {
     setId(key)
     setInviteCode(invite)
     setMode(!invite && options.mode === "vote" ? "vote" : "summary")
+    const detail = key && options.opening ? polls.takeOpeningDetail?.(key, options.opening) : undefined
+    if (detail) {
+      ++loadRequest.current
+      openedWithDetail.current = true
+      setPoll(detail); setDraft(ownAnswers(detail)); setLoadError(false); setLoading(false)
+      return
+    }
     void reload(key, false, invite)
   })
   const nativeShare = dataMode === "remote" && Taro.getEnv() === Taro.ENV_TYPE.WEAPP && !!poll && isValidJoinCode(poll.code)
@@ -135,7 +144,11 @@ function ResultsPageContent() {
     title: "邀请你填写日程",
     path: "/pages/results/index?invite=" + encodeURIComponent(poll.code),
   } : { title: "哪天有空统计表", path: "/pages/home/index" })
-  useDidShow(refreshSummary)
+  useDidShow(() => {
+    const firstShow = !didShow.current
+    didShow.current = true
+    if (!firstShow || !openedWithDetail.current) refreshSummary()
+  })
   useEffect(() => () => { ++loadRequest.current }, [])
   useEffect(() => home.onSessionExpired?.(() => {
     ++loadRequest.current

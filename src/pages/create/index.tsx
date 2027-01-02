@@ -87,6 +87,7 @@ function CreatePageContent() {
   }
   async function submit() {
     if (saveLock.current) return
+    let openingKey: string | undefined
     setLeaveModalOpen(false); setSubmitError("")
     if (!savedIdRef.current) {
       const input = { title: title.trim(), candidateDates: [...selectedDates] }
@@ -109,6 +110,7 @@ function CreatePageContent() {
           attempt.current = { draft, requestId: createRequestId() }
         }
         const poll = await polls.create({ ...input, requestId: attempt.current.requestId })
+        openingKey = poll.openingKey
         savedIdRef.current = poll.id; setSavedId(poll.id)
       } catch (error) {
         saveLock.current = false; setSaving(false)
@@ -123,8 +125,10 @@ function CreatePageContent() {
     saveLock.current = true; setSaving(true)
     try {
       await disableNativeLeaveAlert()
-      await Taro.redirectTo({ url: "/pages/results/index?id=" + encodeURIComponent(savedIdRef.current) + "&mode=vote" })
+      const opening = openingKey ? "&opening=" + encodeURIComponent(openingKey) : ""
+      await Taro.redirectTo({ url: "/pages/results/index?id=" + encodeURIComponent(savedIdRef.current) + "&mode=vote" + opening })
     } catch {
+      if (openingKey) polls.discardOpeningDetail?.(openingKey)
       saveLock.current = false; setSaving(false)
       setSubmitError("统计表已保存。请点「开始标注」重新打开。")
       void Taro.showToast({ title: "已生成，请重试打开统计表", icon: "none" })

@@ -52,7 +52,8 @@ Module._load = function (request, parent, isMain) {
       Network: {
         downloadFile: async ({ url, header }) => {
           calls.push({ url, header, method: 'download' })
-          return responses[url]
+          const entry = responses[url]
+          return typeof entry === 'function' ? entry() : entry
         },
         request: async ({ url, method, header, data }) => {
           calls.push({ url, method, header, data })
@@ -365,4 +366,190 @@ test('a late 401 for the former guest cannot expire a verified WeChat session', 
   await assert.rejects(pending)
   assert.equal(expired, false)
   assert.equal(t.storage[sessionKey('')].token, 'b'.repeat(64))
+})
+
+const openingDetail = {
+  id: 'p1', code: '123456', title: '刚加入的活动', note: '', creator: '发起人', createdByMe: false,
+  submittedCount: 1, memberCount: 1, myAnswerSubmitted: true, allFreeDays: 1, previews: [],
+  candidateDates: ['2027-01-01'], dateTags: {}, answerVersion: '3',
+  members: [{ id: 'me', name: '访客', isMe: true, submitted: true, answers: { '2027-01-01': 'free' } }],
+}
+const tick = () => new Promise(resolve => setImmediate(resolve))
+
+test('create and code join offer their detail only for the intended first open', async () => {
+  taro = freshTaro({ [sessionKey('')]: { token: 'a'.repeat(64), homeScope: '' } }).taro
+  calls = []
+  const created = { ...openingDetail, createdByMe: true, editVersion: '0' }
+  responses = {
+    'POST /api/polls': success(created),
+    'POST /api/polls/join': success(openingDetail),
+    'GET /api/polls/p1': success({ ...openingDetail, answerVersion: '4' }),
+  }
+  const { polls } = loadServices()
+  const newPoll = await polls.create({ title: created.title, candidateDates: created.candidateDates })
+  assert.ok(newPoll.openingKey)
+  assert.equal(polls.takeOpeningDetail('p1', 'unrelated-key'), undefined)
+  assert.deepEqual(polls.takeOpeningDetail('p1', newPoll.openingKey), created)
+  assert.equal(polls.takeOpeningDetail('p1', newPoll.openingKey), undefined)
+
+  const joined = await polls.join('123456')
+  assert.ok(joined.openingKey)
+  assert.equal(polls.takeOpeningDetail('another-poll', joined.openingKey), undefined)
+  assert.equal(polls.takeOpeningDetail('p1', joined.openingKey), undefined)
+  const reopening = await polls.join('123456')
+  assert.deepEqual(polls.takeOpeningDetail('p1', reopening.openingKey), openingDetail)
+  assert.deepEqual(calls.map(call => call.method + ' ' + call.url), ['POST /api/polls', 'POST /api/polls/join', 'POST /api/polls/join'])
+  assert.equal((await polls.getDetail('p1')).answerVersion, '4')
+
+  const { members: _members, dateTags: _tags, answerVersion: _version, ...legacy } = openingDetail
+  responses['POST /api/polls/join'] = success(legacy)
+  responses['POST /api/polls'] = success(legacy)
+  assert.deepEqual(await polls.join('123456'), legacy)
+  assert.deepEqual(await polls.create({ title: legacy.title, candidateDates: legacy.candidateDates }), legacy)
+})
+
+test('expired, discarded and old-session openings never supply detail', async () => {
+  taro = freshTaro({ [sessionKey('')]: { token: 'a'.repeat(64), homeScope: '' } }).taro
+  responses = {
+    'POST /api/polls/join': success(openingDetail),
+    'POST /api/profile/wechat': success({ status: 'linked', profile: snapshot.profile, token: 'b'.repeat(64) }),
+    'POST /api/profile/logout': success(null),
+    'POST /api/profile/guest': success({ token: 'c'.repeat(64) }),
+    'GET /api/polls/p1': { statusCode: 401 },
+  }
+  const { identity, polls } = loadServices()
+  const expiredOpening = await polls.join('123456')
+  const originalNow = Date.now
+  const now = Date.now()
+  try {
+    Date.now = () => now + 16_000
+    assert.equal(polls.takeOpeningDetail('p1', expiredOpening.openingKey), undefined)
+  } finally { Date.now = originalNow }
+
+  const failedNavigation = await polls.join('123456')
+  polls.discardOpeningDetail(failedNavigation.openingKey)
+  assert.equal(polls.takeOpeningDetail('p1', failedNavigation.openingKey), undefined)
+
+  const beforeLink = await polls.join('123456')
+  await identity.linkWechat('fixture-code')
+  assert.equal(polls.takeOpeningDetail('p1', beforeLink.openingKey), undefined)
+  const beforeLogout = await polls.join('123456')
+  await identity.logoutWechat()
+  assert.equal(polls.takeOpeningDetail('p1', beforeLogout.openingKey), undefined)
+  const before401 = await polls.join('123456')
+  await assert.rejects(polls.getDetail('p1'), /会话已失效/)
+  assert.equal(polls.takeOpeningDetail('p1', before401.openingKey), undefined)
+})
+
+test('versioned avatars deduplicate concurrent views, survive unmount and evict older unused files', async () => {
+  taro = freshTaro({ [sessionKey('')]: { token: 'a'.repeat(64), homeScope: '' } }).taro
+  calls = []
+  const path = '/api/polls/p/members/m/avatar?v=old'
+  const nextPath = '/api/polls/p/members/m/avatar?v=new'
+  let finish
+  responses = {
+    [path]: () => new Promise(resolve => { finish = resolve }),
+    [nextPath]: { statusCode: 200, tempFilePath: 'wxfile://new' },
+  }
+  loadServices()
+  const { watchAvatar, getCachedAvatar, forgetAvatar } = require(remotePath)
+  const sources = []
+  watchAvatar(path, source => sources.push(source))()
+  const unsubscribe = watchAvatar(path, source => sources.push(source))
+  await tick()
+  assert.equal(calls.length, 1)
+  finish({ statusCode: 200, tempFilePath: 'wxfile://old' })
+  await tick()
+  assert.deepEqual(sources, ['wxfile://old'])
+  unsubscribe()
+  watchAvatar(path, source => sources.push(source))()
+  assert.deepEqual(sources, ['wxfile://old', 'wxfile://old'])
+  assert.equal(calls.length, 1)
+
+  const unwatch = watchAvatar(nextPath, source => sources.push(source))
+  await tick()
+  assert.equal(getCachedAvatar(nextPath), 'wxfile://new')
+  for (let i = 0; i < 60; i++) {
+    const otherPath = `/api/polls/p/members/${i}/avatar?v=fixture-${i}`
+    responses[otherPath] = { statusCode: 200, tempFilePath: `wxfile://${i}` }
+    watchAvatar(otherPath, () => {})()
+  }
+  await tick()
+  assert.equal(getCachedAvatar(path), undefined)
+  assert.equal(getCachedAvatar(nextPath), 'wxfile://new')
+  forgetAvatar(nextPath, 'wxfile://new')
+  assert.equal(sources.at(-1), undefined)
+  assert.equal(getCachedAvatar(nextPath), undefined)
+  unwatch()
+  watchAvatar(nextPath, () => {})()
+  await tick()
+  assert.equal(calls.filter(call => call.url === nextPath).length, 2)
+})
+
+test('profile avatar changes and session transitions revoke H5 URLs without accepting late downloads', async () => {
+  taro = freshTaro({ [sessionKey('')]: { token: 'a'.repeat(64), homeScope: '', home: {
+    ...snapshot, profile: { ...snapshot.profile, avatarRevision: 'old' },
+  } } }).taro
+  taro.getEnv = () => 'WEB'
+  calls = []
+  const ownPath = '/api/profile/avatar?v=old'
+  const alias = '/api/polls/p/members/me/avatar?v=old'
+  const member = '/api/polls/p/members/other/avatar?v=other'
+  const pending = '/api/polls/p/members/pending/avatar?v=pending'
+  const image = { statusCode: 200, data: new ArrayBuffer(2) }
+  const revoked = [], observed = []
+  let finish, created = 0
+  responses = {
+    [ownPath]: image, [alias]: image, [member]: image,
+    [pending]: () => new Promise(resolve => { finish = resolve }),
+    'POST /api/profile/avatar': success({ avatarRevision: 'new' }),
+    'POST /api/profile/wechat': success({ status: 'linked', profile: snapshot.profile, token: 'b'.repeat(64) }),
+    'POST /api/profile/logout': success(null),
+    'POST /api/profile/guest': success({ token: 'c'.repeat(64) }),
+    'GET /api/polls/p1': { statusCode: 401 },
+  }
+  const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL }
+  URL.createObjectURL = () => 'blob:fixture-' + ++created
+  URL.revokeObjectURL = value => revoked.push(value)
+  try {
+    const { identity, polls } = loadServices()
+    const { watchAvatar, getCachedAvatar } = require(remotePath)
+    const watch = path => watchAvatar(path, source => observed.push([path, source]))
+    watch(ownPath)(); watch(alias)(); watch(member)
+    await tick()
+    const originalMember = getCachedAvatar(member)
+    const previous = [getCachedAvatar(ownPath), getCachedAvatar(alias)]
+    await identity.updateAvatar('fixture-image')
+    assert.deepEqual(revoked, previous)
+    assert.equal(getCachedAvatar(member), originalMember)
+    assert.equal(getCachedAvatar(alias), undefined)
+
+    watch(pending)
+    await tick()
+    await identity.linkWechat('fixture-code')
+    finish(image)
+    await tick()
+    assert.equal(created, 3)
+    assert.equal(getCachedAvatar(pending), undefined)
+    assert.equal(revoked.at(-1), originalMember)
+    assert.deepEqual(observed.at(-1), [pending, undefined])
+
+    watch(member)
+    await tick()
+    const linkedMember = getCachedAvatar(member)
+    assert.notEqual(linkedMember, originalMember)
+    assert.equal(calls.at(-1).header.Authorization, 'Bearer ' + 'b'.repeat(64))
+    await identity.logoutWechat()
+    assert.equal(revoked.at(-1), linkedMember)
+
+    watch(member)
+    await tick()
+    const guestMember = getCachedAvatar(member)
+    await assert.rejects(polls.getDetail('p1'), /会话已失效/)
+    assert.equal(revoked.at(-1), guestMember)
+    assert.equal(getCachedAvatar(member), undefined)
+  } finally {
+    URL.createObjectURL = original.create
+    URL.revokeObjectURL = original.revoke
+  }
 })
